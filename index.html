@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Merry Christmas · 3D 圣诞树</title>
-<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Playfair+Display:wght@500;700&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@300;400;500&display=swap">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Playfair+Display:wght@500;700&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@300;400;500&display=swap" media="print" onload="this.media='all'">
 <style>
   :root{
     --gold:#f6d68a;
@@ -201,11 +201,20 @@
 
 <div id="loader"><span>LIGHTING UP</span></div>
 
+<script>
+  // 万一 three.js 的 CDN 卡住，也别让“LIGHTING UP”永远挂在那儿
+  setTimeout(function () {
+    if (window.__treeReady) return;
+    var el = document.querySelector('#loader span');
+    if (el) el.textContent = '加载有点慢 · 检查网络后刷新';
+  }, 9000);
+</script>
+
 <script type="importmap">
 {
   "imports": {
-    "three": "https://fastly.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-    "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/examples/jsm/"
   }
 }
 </script>
@@ -2386,6 +2395,7 @@ renderer.setAnimationLoop(() => {
 
   if (!started) {
     started = true;
+    window.__treeReady = true;
     const loader = document.getElementById('loader');
     loader.classList.add('done');
     setTimeout(() => loader.remove(), 900);
@@ -2410,6 +2420,7 @@ new ResizeObserver(resize).observe(document.documentElement);
 </script>
 </body>
 </html>
+
 
 
 

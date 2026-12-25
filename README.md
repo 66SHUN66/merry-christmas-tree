@@ -20,11 +20,16 @@
 
 ```bash
 # 任选其一
-双击 index.html
+双击 index.html   # 需在仓库目录内（页面引用同目录的 vendor/）
 python -m http.server 8000   # 然后访问 http://127.0.0.1:8000
 ```
 
-`index.html` 通过 importmap 从 jsDelivr 引入 `three@0.169.0` 及其 OrbitControls / EffectComposer / RenderPass / UnrealBloomPass。
+仓库里的 `index.html` 通过 importmap 引用**同目录**的 `vendor/`（three.js 0.169.0 及其 OrbitControls / EffectComposer / RenderPass / UnrealBloomPass 源码副本），不依赖任何外部 CDN，因此 GitHub Pages 上打开即可，断外网也能跑（页面字体是可选增强，加载失败会自动回落到系统字体）。
+
+> 另有单文件版本：把 importmap 的两条改成
+> `"three": "https://fastly.jsdelivr.net/npm/three@0.169.0/build/three.module.js"` 与
+> `"three/addons/": "https://fastly.jsdelivr.net/npm/three@0.169.0/examples/jsm/"`
+> 后整个页面即可独立成单个 `.html`（不删掉 `vendor/` 也不影响）。
 
 ## 操作
 

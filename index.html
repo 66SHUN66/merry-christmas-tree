@@ -1392,21 +1392,123 @@ tree.add(starGlow2);
   tree.add(sparks);
 }
 /* ===================== 礼物盒 ===================== */
-function createGift(size, boxColor, ribbonColor, withTag) {
+/* 包装纸贴图：底色上叠格纹 / 斜条 / 圆点 / 牛皮纸纹，同一堆盒子不会全是纯色 */
+const wrapCache = new Map();
+function wrapTexture(baseHex, pattern, accentHex) {
+  const key = baseHex + '|' + pattern + '|' + accentHex;
+  const hit = wrapCache.get(key);
+  if (hit) return hit;
+
+  const S = 512;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const c = cv.getContext('2d');
+  const base = new THREE.Color(baseHex);
+  const accent = new THREE.Color(accentHex);
+  c.fillStyle = '#' + base.getHexString();
+  c.fillRect(0, 0, S, S);
+
+  if (pattern === 'plaid') {
+    // 圣诞格纹：粗缎带交织 + 细线压边
+    c.globalAlpha = 0.42;
+    c.fillStyle = '#' + accent.getHexString();
+    for (let i = 0; i < S; i += 128) {
+      c.fillRect(i, 0, 52, S);
+      c.fillRect(0, i, S, 52);
+    }
+    c.globalAlpha = 0.24;
+    for (let i = 68; i < S; i += 128) {
+      c.fillRect(i, 0, 14, S);
+      c.fillRect(0, i, S, 14);
+    }
+    c.globalAlpha = 1;
+    c.strokeStyle = 'rgba(255,255,255,0.16)';
+    c.lineWidth = 3;
+    for (let i = 122; i < S; i += 128) {
+      c.beginPath(); c.moveTo(i, 0); c.lineTo(i, S); c.stroke();
+      c.beginPath(); c.moveTo(0, i); c.lineTo(S, i); c.stroke();
+    }
+  } else if (pattern === 'stripe') {
+    c.save();
+    c.translate(S / 2, S / 2); c.rotate(Math.PI / 4); c.translate(-S / 2, -S / 2);
+    c.globalAlpha = 0.72;
+    c.fillStyle = '#' + accent.getHexString();
+    for (let i = -S; i < S * 2; i += 104) c.fillRect(i, -S, 48, S * 3);
+    c.restore();
+    c.globalAlpha = 1;
+  } else if (pattern === 'dot') {
+    c.globalAlpha = 0.66;
+    c.fillStyle = '#' + accent.getHexString();
+    for (let y = 0; y < S; y += 86) {
+      const ox = (Math.round(y / 86) % 2) * 43;
+      for (let x = 0; x < S; x += 86) {
+        c.beginPath();
+        c.arc(x + ox, y, 15, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.globalAlpha = 1;
+  } else if (pattern === 'kraft') {
+    for (let i = 0; i < 4200; i++) {
+      c.fillStyle = Math.random() < 0.5 ? 'rgba(120,96,64,0.12)' : 'rgba(255,246,224,0.12)';
+      c.fillRect(Math.random() * S, Math.random() * S, 1 + Math.random() * 3, 1 + Math.random() * 2);
+    }
+  }
+
+  // 纸面细颗粒，压掉纯色塑料感
+  const img = c.getImageData(0, 0, S, S);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * 12;
+    d[i] += n; d[i + 1] += n; d[i + 2] += n;
+  }
+  c.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  wrapCache.set(key, tex);
+  return tex;
+}
+
+function createGift(size, spec) {
   const g = new THREE.Group();
 
+  const shape = spec.shape || 'cube';
+  const glossy = spec.finish === 'gloss';
+  const pattern = spec.pattern || 'none';
+  const accent = spec.accent !== undefined ? spec.accent : spec.ribbon;
+  const boxColor = spec.box;
+  const lidColor = spec.lid !== undefined ? spec.lid : boxColor;
+  const twine = spec.ribbonStyle === 'twine';
+  const noRibbon = spec.ribbonStyle === 'none';
+
+  const tex = pattern === 'none' ? null : wrapTexture(boxColor, pattern, accent);
+  const rough = glossy ? 0.34 : 0.74;
+  const metal = glossy ? 0.4 : 0.04;
+  const envI = glossy ? 0.95 : 0.55;
+
   const boxMat = new THREE.MeshStandardMaterial({
-    color: boxColor, roughness: 0.5, metalness: 0.16, envMap: ENV, envMapIntensity: 0.5
+    color: tex ? 0xffffff : boxColor, map: tex,
+    emissive: boxColor, emissiveIntensity: 0.055,
+    roughness: rough, metalness: metal, envMap: ENV, envMapIntensity: envI
   });
-  // 盒子侧壁略暗，靠明暗差把“纸盒面”分出来
   const boxMatSide = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(boxColor).multiplyScalar(0.82), roughness: 0.56, metalness: 0.12,
-    envMap: ENV, envMapIntensity: 0.4
+    color: tex ? 0xd6d6d6 : new THREE.Color(boxColor).multiplyScalar(0.84), map: tex,
+    emissive: boxColor, emissiveIntensity: 0.035,
+    roughness: rough + 0.04, metalness: metal, envMap: ENV, envMapIntensity: envI * 0.78
+  });
+  // 撞色盒盖：礼品盒最出效果的一招
+  const lidMat = new THREE.MeshStandardMaterial({
+    color: lidColor, emissive: lidColor, emissiveIntensity: 0.055,
+    roughness: rough, metalness: metal, envMap: ENV, envMapIntensity: envI
   });
   const ribbonMat = new THREE.MeshStandardMaterial({
-    color: ribbonColor, roughness: 0.24, metalness: 0.78,
-    emissive: ribbonColor, emissiveIntensity: 0.14,
-    envMap: ENV, envMapIntensity: 1.1
+    color: spec.ribbon,
+    roughness: twine ? 0.86 : 0.22,
+    metalness: twine ? 0.02 : 0.8,
+    emissive: spec.ribbon, emissiveIntensity: twine ? 0.02 : 0.14,
+    envMap: ENV, envMapIntensity: twine ? 0.3 : 1.15
   });
   const snowMat = new THREE.MeshStandardMaterial({
     color: 0xd3dfee, roughness: 0.94, metalness: 0,
@@ -1416,67 +1518,101 @@ function createGift(size, boxColor, ribbonColor, withTag) {
     color: 0xbfcedf, roughness: 0.96, metalness: 0,
     envMap: ENV, envMapIntensity: 0.26
   });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1, metalness: 0 });
 
-  const w = size, h = size * 0.72, d = size * 0.92;
+  // ---- 盒身 ----
+  const dims = shape === 'flat' ? [1.26, 0.46, 1.02]
+    : shape === 'tall' ? [0.78, 1.06, 0.72]
+      : shape === 'wide' ? [1.12, 0.62, 1.12]
+        : [1, 0.72, 0.92];
 
-  // 盒身（侧壁材质略暗）+ 盒盖
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [boxMatSide, boxMatSide, boxMat, boxMat, boxMatSide, boxMatSide]);
-  body.position.y = h / 2;
-  g.add(body);
+  let w, h, d, topY;
+  const hat = shape === 'hat';
+  const rHat = size * 0.5;
 
-  // 盒盖：比盒身略大一圈，边缘压一条暗缝
-  const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 1.07, h * 0.2, d * 1.07), [boxMatSide, boxMatSide, boxMat, boxMat, boxMatSide, boxMatSide]);
-  lid.position.y = h * 1.02;
-  g.add(lid);
+  if (hat) {
+    h = size * 0.74;
+    w = rHat * 2; d = rHat * 2;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(rHat * 0.93, rHat * 0.985, h, 30, 1), boxMat);
+    body.position.y = h / 2;
+    g.add(body);
+    const lidH = size * 0.15;
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(rHat * 1.08, rHat * 1.08, lidH, 30, 1), lidMat);
+    lid.position.y = h + lidH / 2 - size * 0.02;
+    g.add(lid);
+    topY = h + lidH - size * 0.02;
+    if (!noRibbon) {
+      const band = new THREE.Mesh(
+        new THREE.CylinderGeometry(rHat * 1.04, rHat * 1.04, h * 0.34, 40, 1, true),
+        new THREE.MeshStandardMaterial({
+          color: spec.ribbon, roughness: ribbonMat.roughness, metalness: ribbonMat.metalness,
+          emissive: spec.ribbon, emissiveIntensity: twine ? 0.03 : 0.16,
+          side: THREE.DoubleSide, envMap: ENV, envMapIntensity: ribbonMat.envMapIntensity
+        })
+      );
+      band.position.y = h * 0.52;
+      g.add(band);
+    }
+  } else {
+    w = size * dims[0]; h = size * dims[1]; d = size * dims[2];
+    const lidH = Math.min(h * 0.22, size * 0.17);
 
-  const gap = new THREE.Mesh(
-    new THREE.BoxGeometry(w * 1.005, h * 0.02, d * 1.005),
-    new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 1, metalness: 0 })
-  );
-  gap.position.y = h * 0.915;
-  g.add(gap);
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d),
+      [boxMatSide, boxMatSide, boxMat, boxMat, boxMatSide, boxMatSide]
+    );
+    body.position.y = h / 2;
+    g.add(body);
 
-  // 竖向缎带
-  const v1 = new THREE.Mesh(new THREE.BoxGeometry(w * 1.035, h * 0.96, d * 0.13), ribbonMat);
-  v1.position.y = h / 2;
-  g.add(v1);
-  const v2 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.13, h * 0.96, d * 0.96), ribbonMat);
-  v2.position.y = h / 2;
-  g.add(v2);
+    const gap = new THREE.Mesh(new THREE.BoxGeometry(w * 1.004, h * 0.016, d * 1.004), darkMat);
+    gap.position.y = h - h * 0.008;
+    g.add(gap);
 
-  // 盖子上的缎带
-  const l1 = new THREE.Mesh(new THREE.BoxGeometry(w * 1.08, h * 0.215, d * 0.13), ribbonMat);
-  l1.position.y = h * 1.02;
-  g.add(l1);
-  const l2 = new THREE.Mesh(new THREE.BoxGeometry(w * 0.13, h * 0.215, d * 1.08), ribbonMat);
-  l2.position.y = h * 1.02;
-  g.add(l2);
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(w * 1.06, lidH, d * 1.06), lidMat);
+    lid.position.y = h + lidH / 2;
+    g.add(lid);
 
-  // 蝴蝶结：两对环（一大一小叠着）+ 结心 + 两条垂带
+    topY = h + lidH;
+
+    if (!noRibbon) {
+      const bandW = twine ? 0.035 : 0.13;
+      const fullH = h + lidH;
+      if (spec.ribbonStyle !== 'band') {
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(w * 1.045, fullH, d * bandW), ribbonMat);
+        b1.position.y = fullH / 2;
+        g.add(b1);
+      }
+      const b2 = new THREE.Mesh(new THREE.BoxGeometry(w * bandW, fullH, d * 1.045), ribbonMat);
+      b2.position.y = fullH / 2;
+      g.add(b2);
+    }
+  }
+
+  // ---- 蝴蝶结 ----
+  const bowK = (hat ? 1.05 : 1) * (twine ? 0.74 : 1);
   for (const s of [-1, 1]) {
     for (const [rr, tilt, sc] of [[0.155, 0.5, 1.35], [0.11, 0.86, 1.05]]) {
-      const loop = new THREE.Mesh(new THREE.TorusGeometry(size * rr, size * 0.042, 8, 20), ribbonMat);
-      loop.position.set(s * size * rr * 0.98, h * 1.16, 0);
+      const loop = new THREE.Mesh(new THREE.TorusGeometry(size * rr * bowK, size * (twine ? 0.03 : 0.042), 8, 20), ribbonMat);
+      loop.position.set(s * size * rr * 0.98, topY + size * 0.05, 0);
       loop.rotation.set(0.18 * s, s * tilt, s * Math.PI * 0.1);
       loop.scale.set(1, sc, 0.8);
       g.add(loop);
     }
   }
   const knot = new THREE.Mesh(new THREE.SphereGeometry(size * 0.078, 14, 10), ribbonMat);
-  knot.position.set(0, h * 1.155, 0);
+  knot.position.set(0, topY + size * 0.045, 0);
   g.add(knot);
 
   for (const s of [-1, 1]) {
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(size * 0.085, size * 0.3, size * 0.026), ribbonMat);
-    tail.position.set(s * size * 0.13, h * 1.03, d * 0.42);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(size * (twine ? 0.045 : 0.085), size * 0.3, size * 0.026), ribbonMat);
+    tail.position.set(s * size * 0.13, topY - size * 0.1, d * 0.42);
     tail.rotation.set(0.28, s * 0.35, s * 0.16);
     g.add(tail);
   }
 
-  // 盒顶积雪：一摊软塌塌的雪，靠一堆扁雪块叠出来，边缘不规整、表面有起伏
+  // ---- 盒顶积雪：一堆柔软不规则雪块叠出来 ----
   {
     const lumps = 7 + Math.floor(Math.random() * 3);
-    const topY = h * 1.1;
     for (let i = 0; i < lumps; i++) {
       const last = i >= lumps - 2;
       const m = new THREE.Mesh(snowLump(0.14 + Math.random() * 0.12), i % 3 === 0 ? snowMat2 : snowMat);
@@ -1484,7 +1620,7 @@ function createGift(size, boxColor, ribbonColor, withTag) {
       const rad = last ? 1.02 : Math.sqrt(Math.random()) * 0.9;
       m.position.set(
         Math.cos(ang) * rad * w * 0.36,
-        topY + (last ? -h * 0.02 : h * 0.012 + Math.random() * h * 0.02),
+        topY + (last ? -size * 0.02 : size * 0.01 + Math.random() * size * 0.015),
         Math.sin(ang) * rad * d * 0.34
       );
       const s = size * (last ? 0.075 + Math.random() * 0.04 : 0.12 + Math.random() * 0.07);
@@ -1498,8 +1634,8 @@ function createGift(size, boxColor, ribbonColor, withTag) {
     }
   }
 
-  // 吊牌：小纸片 + 一根细线（只给大盒子挂）
-  if (withTag) {
+  // ---- 吊牌 ----
+  if (spec.tag) {
     const tagMat = new THREE.MeshStandardMaterial({ color: 0xf4ead6, roughness: 0.85, metalness: 0 });
     const tag = new THREE.Mesh(new THREE.BoxGeometry(size * 0.28, size * 0.19, size * 0.012), tagMat);
     tag.position.set(size * 0.42, h * 0.72, d * 0.5 + size * 0.02);
@@ -1518,16 +1654,23 @@ function createGift(size, boxColor, ribbonColor, withTag) {
   return g;
 }
 
-// 配色 / 尺寸 / 吊牌的一套备选，每次打开随机挑若干个
+// 包装风格池：颜色 / 图案 / 盒型 / 丝带样式都拉开，每次打开随机抽 5–8 套
 const GIFT_PRESETS = [
-  { size: 1.05, box: 0xb02a3a, ribbon: 0xf2cf87, rot: 0.45, tag: true },
-  { size: 0.86, box: 0x1f5145, ribbon: 0xf0e0ae, rot: -0.28, tag: false },
-  { size: 0.7, box: 0xd8cdb8, ribbon: 0xb02a3a, rot: 0.95, tag: false },
-  { size: 0.94, box: 0x243d57, ribbon: 0xe8c173, rot: -0.72, tag: true },
-  { size: 0.8, box: 0x6c2f4f, ribbon: 0xe9d9b0, rot: 1.62, tag: false },
-  { size: 0.76, box: 0x2f5a63, ribbon: 0xd9a94f, rot: -1.48, tag: false },
-  { size: 0.9, box: 0x8f2d2d, ribbon: 0xf3e2c0, rot: 2.4, tag: true },
-  { size: 0.82, box: 0x33502f, ribbon: 0xe3c179, rot: -2.2, tag: false }
+  { size: 1.05, shape: 'cube', box: 0xb02a3a, lid: 0xf2cf87, pattern: 'none', ribbon: 0xf2cf87, ribbonStyle: 'cross', rot: 0.45, tag: true },
+  { size: 0.9, shape: 'cube', box: 0x1f5145, box2: 0, pattern: 'plaid', accent: 0x0d2f27, ribbon: 0xf0e0ae, ribbonStyle: 'cross', rot: -0.28, tag: false },
+  { size: 0.86, shape: 'flat', box: 0xcbb894, pattern: 'kraft', ribbon: 0xb02a3a, ribbonStyle: 'band', rot: 0.95, tag: false },
+  { size: 0.94, shape: 'cube', box: 0x243d57, lid: 0x33465f, pattern: 'plaid', accent: 0xe8c173, ribbon: 0xe8c173, ribbonStyle: 'cross', rot: -0.72, tag: true },
+  { size: 0.82, shape: 'tall', box: 0x7d1f2c, pattern: 'none', ribbon: 0xf6e3bb, ribbonStyle: 'cross', rot: 1.62, tag: false },
+  { size: 0.95, shape: 'wide', box: 0x25452f, lid: 0x2f5a3c, pattern: 'plaid', accent: 0xb8342f, ribbon: 0xe3c179, ribbonStyle: 'cross', rot: -1.48, tag: false },
+  { size: 0.9, shape: 'flat', box: 0x8fa3b8, finish: 'gloss', pattern: 'none', ribbon: 0xd9dee6, ribbonStyle: 'band', rot: 2.4, tag: true },
+  { size: 0.8, shape: 'cube', box: 0xc08a8a, pattern: 'dot', accent: 0xf3e2c0, ribbon: 0xf3e2c0, ribbonStyle: 'cross', rot: -2.2, tag: false },
+  { size: 0.92, shape: 'tall', box: 0x14161c, finish: 'gloss', lid: 0x1d2028, pattern: 'none', ribbon: 0xd8b26a, ribbonStyle: 'cross', rot: 0.2, tag: true },
+  { size: 0.84, shape: 'cube', box: 0xb9a179, pattern: 'kraft', ribbon: 0x9d8663, ribbonStyle: 'twine', rot: 1.1, tag: false },
+  { size: 0.96, shape: 'hat', box: 0x1f4a3c, lid: 0xdfc58a, pattern: 'none', ribbon: 0xd8b46a, ribbonStyle: 'band', rot: -0.6, tag: false },
+  { size: 0.9, shape: 'hat', box: 0x9e2f34, lid: 0xf0e2c4, pattern: 'none', ribbon: 0xf0e2c4, ribbonStyle: 'band', rot: 2.0, tag: false },
+  { size: 0.88, shape: 'cube', box: 0xeae3d4, pattern: 'stripe', accent: 0xb02a3a, ribbon: 0xb02a3a, ribbonStyle: 'cross', rot: -1.1, tag: false },
+  { size: 0.86, shape: 'flat', box: 0x4b2c56, pattern: 'dot', accent: 0xd9bb84, ribbon: 0xd9bb84, ribbonStyle: 'band', rot: 0.7, tag: true },
+  { size: 0.8, shape: 'cube', box: 0x2b6b74, pattern: 'stripe', accent: 0xd7e6e4, ribbon: 0xe6d3a4, ribbonStyle: 'twine', rot: 1.8, tag: false }
 ];
 
 const gifts = [];
@@ -1546,10 +1689,10 @@ const gifts = [];
   for (let i = 0; i < count; i++) {
     const s = pool[i % pool.length];
     const a = phase + step * i + (Math.random() - 0.5) * step * 0.42;
-    const d = 3.35 + Math.random() * 0.75;
+    const dist = 3.35 + Math.random() * 0.75;
     const rot = s.rot + (Math.random() - 0.5) * 0.5;
-    const g = createGift(s.size * (0.9 + Math.random() * 0.18), s.box, s.ribbon, s.tag);
-    g.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
+    const g = createGift(s.size * (0.9 + Math.random() * 0.18), s);
+    g.position.set(Math.cos(a) * dist, 0, Math.sin(a) * dist);
     g.rotation.y = rot;
     g.userData.baseY = 0;
     g.userData.baseRotY = rot;
@@ -2467,7 +2610,6 @@ new ResizeObserver(resize).observe(document.documentElement);
 </script>
 </body>
 </html>
-
 
 
 

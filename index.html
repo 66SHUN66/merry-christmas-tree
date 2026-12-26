@@ -57872,6 +57872,15 @@ const core = new THREE.Mesh(
 core.position.y = BASE + H / 2;
 tree.add(core);
 
+// 点树叶用的拾取代理：一个跟树冠外形等大的锥壳，材质 visible=false（不渲染但能被打射线）。
+// 只用内芯打，点在枝梢那圈就点空了，手感会漏。
+const leafProxy = new THREE.Mesh(
+  new THREE.ConeGeometry(R * 0.95, H, 24, 1, false),
+  new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+);
+leafProxy.position.y = BASE + H / 2;
+tree.add(leafProxy);
+
 /* ===================== 针叶：真枝序 + 细密针叶 ===================== */
 /* 之前是把大扇面针叶卡片一圈圈贴在锥面上，远看就是“木片搭的三角锥”。
    现在先立三级枝序（主干→主枝→侧枝，全部带下垂和侧偏），再把小针叶簇绕着枝轴四周撒上去：
@@ -58129,11 +58138,50 @@ const snowAnchors = [];   // 枝上积雪的落点
   }
 }
 
+let leafRustle = null;   // 针叶扰动 uniform（给点击逻辑用）
 {
   const tuftGeo = tuftGeometry();
+
+  // 点树叶的“拨一下”：不改 CPU 端三万个实例矩阵，直接在顶点着色器里按
+  // 「离点击点越近、抖得越明显，0.8 秒内衰减完」推一下，零每帧开销。
+  const rustleU = {
+    uT: { value: 0 },
+    uHit: { value: new THREE.Vector3(0, -999, 0) },
+    uHitT: { value: -99 },
+    uAmp: { value: 0 }
+  };
+  leafRustle = rustleU;
+  function rustleShader(mat) {
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uT = rustleU.uT;
+      sh.uniforms.uHit = rustleU.uHit;
+      sh.uniforms.uHitT = rustleU.uHitT;
+      sh.uniforms.uAmp = rustleU.uAmp;
+      sh.vertexShader = 'uniform float uT;\nuniform vec3 uHit;\nuniform float uHitT;\nuniform float uAmp;\n' + sh.vertexShader;
+      sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', [
+        'vec4 mvPosition = vec4( transformed, 1.0 );',
+        '#ifdef USE_INSTANCING',
+        '  mvPosition = instanceMatrix * mvPosition;',
+        '#endif',
+        '{',
+        '  float rd = distance( mvPosition.xyz, uHit );',
+        '  float rt = max( 0.0, uT - uHitT );',
+        '  float renv = exp( -rt * 3.6 ) * smoothstep( 1.3, 0.0, rd ) * uAmp;',
+        '  if ( renv > 0.0004 ) {',
+        '    float rw = sin( rt * 19.0 - rd * 6.5 );',
+        '    vec3 rout = normalize( vec3( mvPosition.x, 0.0, mvPosition.z ) + vec3( 0.0001 ) );',
+        '    mvPosition.xyz += rout * ( rw * renv ) + vec3( 0.0, rw * renv * 0.34, 0.0 );',
+        '  }',
+        '}',
+        'mvPosition = modelViewMatrix * mvPosition;',
+        'gl_Position = projectionMatrix * mvPosition;'
+      ].join('\n'));
+    };
+  }
+
   const mats = [];
   for (let v = 0; v < 3; v++) {
-    mats.push(new THREE.MeshStandardMaterial({
+    const m = new THREE.MeshStandardMaterial({
       map: needleTexture(),
       alphaTest: 0.34,
       side: THREE.DoubleSide,
@@ -58143,7 +58191,9 @@ const snowAnchors = [];   // 枝上积雪的落点
       emissiveIntensity: 0.28,
       envMap: ENV,
       envMapIntensity: 0.05
-    }));
+    });
+    rustleShader(m);
+    mats.push(m);
   }
   const buckets = [[], [], []];
   for (let i = 0; i < tufts.length; i++) buckets[i % 3].push(tufts[i]);
@@ -59718,11 +59768,21 @@ function hitTest(cx, cy) {
     return Math.hypot(px - cx, py - cy);
   };
 
+  // 判定半径改成按物体在屏幕上的真实大小来算：以前灯珠固定给你 20~27px 的圈，
+  // 前后两排投影叠在一起就把整棵树都占了，点哪儿都是灯珠，树叶根本轮不到。
+  const distV = new THREE.Vector3();
+  const tanFov = Math.tan(camera.fov * Math.PI / 360);
+  const pxR = (x, y, z, r) => {
+    distV.set(x, y, z);
+    const dc = Math.max(1, camera.position.distanceTo(distV));
+    return r * rect.height / (2 * tanFov * dc);
+  };
+
   let best = null, bestScore = 1;
-  const scale = Math.min(1.6, 26 / (camera.position.distanceTo(controls.target) + 1));
   for (let i = 0; i < BULBS; i++) {
-    const d = toPx(bulbPos[i * 3], bulbPos[i * 3 + 1], bulbPos[i * 3 + 2]);
-    const th = 15 * (1 + scale * 0.5);
+    const bx = bulbPos[i * 3], by = bulbPos[i * 3 + 1], bz = bulbPos[i * 3 + 2];
+    const d = toPx(bx, by, bz);
+    const th = Math.max(8, pxR(bx, by, bz, 0.075 * bulbScale[i]) * 1.5);
     if (d < th) {
       const sc = d / th;
       if (sc < bestScore) { bestScore = sc; best = { type: 'bulb', i }; }
@@ -59731,11 +59791,17 @@ function hitTest(cx, cy) {
   for (let i = 0; i < ORN_N; i++) {
     const o = ornData[i];
     const d = toPx(o.x, o.y, o.z);
-    const th = 20;
+    const th = Math.max(10, pxR(o.x, o.y, o.z, o.size) * 1.15);
     if (d < th) {
       const sc = d / th * 0.9;   // 彩球稍优先
       if (sc < bestScore) { bestScore = sc; best = { type: 'orn', i }; }
     }
+  }
+
+  // 都没点中，就打到树身上：叶子被拨一下
+  if (!best) {
+    const th = raycaster.intersectObject(leafProxy, false);
+    if (th.length) return { type: 'leaf', p: th[0].point };
   }
   return best;
 }
@@ -59796,10 +59862,21 @@ function repaintBulb(i) {
   haloGeo.getAttribute('color').needsUpdate = true;
 }
 
+function rustleLeaves(worldPt) {
+  if (!leafRustle) return;
+  // 着色器里的坐标是树的局部坐标，先把落点换算过去
+  const local = tree.worldToLocal(worldPt.clone());
+  leafRustle.uHit.value.copy(local);
+  leafRustle.uHitT.value = clock.elapsedTime;
+  leafRustle.uAmp.value = 0.075;   // 幅度：树身上约 7cm，轻微拨动
+}
+
 function applyHit(hit) {
   if (!hit) return;
   if (hit.type === 'star') {
     toggleText();
+  } else if (hit.type === 'leaf') {
+    rustleLeaves(hit.p);
   } else if (hit.type === 'gift') {
     hit.g.userData.shakeT = nowSec();
     sfxGift();
@@ -59831,7 +59908,9 @@ canvas.addEventListener('pointermove', (e) => {
   const now = performance.now();
   if (now - hoverT < 90) return;
   hoverT = now;
-  canvas.style.cursor = hitTest(e.clientX, e.clientY) ? 'pointer' : 'grab';
+  // 树叶整片都能点，但光标就别跟着闪成手型了，留着抓取手感
+  const h = hitTest(e.clientX, e.clientY);
+  canvas.style.cursor = h && h.type !== 'leaf' ? 'pointer' : 'grab';
 });
 mark('interactions');
 /* ===================== 动画循环 ===================== */
@@ -59853,6 +59932,7 @@ mark('build_done');
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
+  if (leafRustle) leafRustle.uT.value = t;
 
   if (!adapted) {
     if (adaptT0 < 0) adaptT0 = t;

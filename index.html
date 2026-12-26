@@ -57463,6 +57463,7 @@ function resetView() {
   camera.position.set(0, 8.8, defaultDistance());
   controls.target.set(0, 6.2, 0);
   controls.update();
+  try { clearSnowmen(); } catch (err) {}                   // 复位顺手把雪人收了（首帧前还没有雪人）
 }
 resetView();
 
@@ -59933,6 +59934,7 @@ const TEXT_STAR = 'shun';
 let textNow = TEXT_LEVER;
 const TEXT_N = isSmall ? 2400 : 4200;
 const textNorm = new Float32Array(TEXT_N * 3);
+let textGold = false;      // 圣诞夜的金色雪字：同一套粒子，换成暖金色
 const smTarget = new Float32Array(TEXT_N * 3);
 const smStart = new Float32Array(TEXT_N * 3);
 const smColors = new Float32Array(TEXT_N * 3);
@@ -59985,10 +59987,15 @@ function sampleText(str) {
     smSeed[i * 3 + 1] = Math.random();
     smSeed[i * 3 + 2] = Math.random() * 2 - 1;
 
-    // 冰蓝到暖白的雪色，逐点一点差别
-    const k = 0.82 + Math.random() * 0.18;
-    const warm = Math.random() < 0.16 ? 1 : 0;
-    col.setRGB((0.84 + 0.16 * warm) * k, (0.92 + 0.06 * warm) * k, (1 - 0.1 * warm) * k);
+    // 冰蓝到暖白的雪色，逐点一点差别；金色雪时整体走暖金
+    if (textGold) {
+      const g2 = 0.86 + Math.random() * 0.14;
+      col.setRGB(1.0 * g2, (0.80 + Math.random() * 0.1) * g2, (0.42 + Math.random() * 0.18) * g2);
+    } else {
+      const k = 0.82 + Math.random() * 0.18;
+      const warm = Math.random() < 0.16 ? 1 : 0;
+      col.setRGB((0.84 + 0.16 * warm) * k, (0.92 + 0.06 * warm) * k, (1 - 0.1 * warm) * k);
+    }
     smColors[i * 3] = col.r;
     smColors[i * 3 + 1] = col.g;
     smColors[i * 3 + 2] = col.b;
@@ -60356,7 +60363,7 @@ function paintLever() {
   capEl.textContent = phase === 'idle' ? '拉一下' : (phase === 'fade' ? '马上散开' : '正在聚字');
 }
 
-function startShow(text) {
+function startShow(text, opt) {
   audioReady();
   // 正在聚/正停着的时候再触发一次 = 提前让它散开
   if (phase === 'show' || phase === 'hold') {
@@ -60364,7 +60371,10 @@ function startShow(text) {
     return;
   }
   // idle 或正在散开：换词（如需要）后从雪雾里重新聚一次
+  const o = opt || {};
   if (text && text !== textNow) {
+    if (o.gold) textGold = true;
+    else if (!o.keepGold) textGold = false;
     sampleText(text);
     layoutText();
   }
@@ -60449,6 +60459,10 @@ function hitTest(cx, cy) {
   ndc.y = -((cy - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(ndc, camera);
 
+  // 第二批彩蛋的小物件（铜铃、北极星、掉在雪里的彩球）先抢判定
+  const eggHit = eggHitTest(cx, cy);
+  if (eggHit) return eggHit;
+
   // 先把星星和礼物按真实几何打一遍
   const hits = raycaster.intersectObjects([star, ...gifts], true);
   if (hits.length) {
@@ -60502,6 +60516,9 @@ function hitTest(cx, cy) {
   if (!best) {
     const th = raycaster.intersectObject(leafProxy, false);
     if (th.length) return { type: 'leaf', p: th[0].point };
+    // 再往下就是树下的雪地：那是一片能踩、能堆雪人的雪面
+    const gp = groundPointAt(cx, cy);
+    if (gp) return { type: 'ground', p: gp };
   }
   return best;
 }
@@ -60592,6 +60609,14 @@ function applyHit(hit) {
     tapBulb(hit.i);
   } else if (hit.type === 'orn') {
     tapOrn(hit.i);
+  } else if (hit.type === 'bell') {
+    tapBell();
+  } else if (hit.type === 'pole') {
+    startStarTrails();
+  } else if (hit.type === 'fallen') {
+    popOrnBack();
+  } else if (hit.type === 'ground') {
+    tapGround(hit.p);
   }
 }
 
@@ -60689,16 +60714,32 @@ function powerOn(replay) {
   toast(replay ? '重新通电 · 灯串再亮一遍' : '通电 · 灯串从下往上亮起来', 3000);
 }
 
-/* 单击星 = 通电点亮；双击星 = 聚出 SHUN。两下靠时间差分开，单击要等 210ms 才确定 */
+/* 单击星 = 通电点亮；双击星 = 聚出 SHUN。两下靠时间差分开，单击要等 210ms 才确定
+   1.35 秒内连点 5 下 = 雪崩（第二批彩蛋） */
 let starTapTO = 0;
+const starTaps = [];
 function tapStar() {
+  const now = nowSec();
+  starTaps.push(now);
+  while (starTaps.length && now - starTaps[0] > 1.35) starTaps.shift();
+  starPulse = 1;
+  if (starTaps.length >= 5) {
+    starTaps.length = 0;
+    if (starTapTO) { clearTimeout(starTapTO); starTapTO = 0; }
+    avalanche();
+    return;
+  }
+  if (starTaps.length >= 3) {
+    // 已经在攒连点了，这一下什么都不做，免得半路又通电又聚字
+    if (starTapTO) { clearTimeout(starTapTO); starTapTO = 0; }
+    return;
+  }
   if (starTapTO) {
     clearTimeout(starTapTO);
     starTapTO = 0;
     toggleText();               // 双击 → 雪花聚字
     return;
   }
-  starPulse = 1;
   starTapTO = setTimeout(() => {
     starTapTO = 0;
     powerOn(powered);           // 单击 → 灯串亮起
@@ -61599,23 +61640,31 @@ function updateGlobe(dt, t) {
   gsGeo.getAttribute('position').needsUpdate = true;
 }
 
-// 单击彩球：荡一下；双击同一颗：装进玻璃球
+// 单击彩球：荡一下；双击同一颗：装进玻璃球；同一颗连点三次：掉进雪里
 let ornTapTO = 0;
 let ornTapI = -1;
+let ornChain = 0;
+let ornChainT = -9;
 function tapOrn(i) {
-  if (ornTapTO && ornTapI === i) {
-    clearTimeout(ornTapTO);
-    ornTapTO = 0;
-    openGlobe(i);
+  const now = nowSec();
+  if (ornTapI !== i || now - ornChainT > 0.75) ornChain = 0;
+  ornTapI = i;
+  ornChainT = now;
+  ornChain++;
+  if (ornTapTO) { clearTimeout(ornTapTO); ornTapTO = 0; }
+  if (ornChain >= 3) {
+    ornChain = 0;
+    dropOrn(i);
     return;
   }
-  if (ornTapTO) { clearTimeout(ornTapTO); ornTapTO = 0; }
-  ornTapI = i;
   ornTapTO = setTimeout(() => {
     ornTapTO = 0;
+    const n = ornChain;
+    ornChain = 0;
+    if (n >= 2) { openGlobe(i); return; }
     pokeOrnament(i);
     sfxOrn(ornData[i].size);
-  }, 240);
+  }, 250);
 }
 
 /* 一处点下去，先看打到什么；什么也没打到就是夜空 */
@@ -61646,6 +61695,1157 @@ if (location.search.indexOf('dbg=1') >= 0) {
     snowSize: +gsPts.material.size.toFixed(4), snowK: +gsSpeedK.toFixed(3)
   });
 }
+mark('eggs2');
+/* ===================== 第二批彩蛋 =====================
+   ①雪地脚印 ②堆雪人 ③八音盒铃铛 ④真实时间（极光/金色雪/倒计时）
+   ⑤连点树顶星雪崩 ⑥北极星星轨 ⑦彩球掉落 ⑧标题字母化雪 ⑨吹气
+   ===================================================== */
+
+/* ---------- 公共小工具：投影 / 地面命中 / 雪区 ---------- */
+const eggRay = new THREE.Raycaster();
+const eggNdc = new THREE.Vector2();
+const eggV = new THREE.Vector3();
+const eggTanFov = Math.tan(camera.fov * Math.PI / 360);
+const SNOW_IN = 3.15, SNOW_OUT = 13.0;
+
+function eggToScreen(v) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  eggV.copy(v).project(camera);
+  if (eggV.z > 1) return null;
+  return {
+    x: (eggV.x * 0.5 + 0.5) * rect.width + rect.left,
+    y: (-eggV.y * 0.5 + 0.5) * rect.height + rect.top
+  };
+}
+function eggPxR(v, r) {
+  const d = Math.max(1, camera.position.distanceTo(v));
+  return r * renderer.domElement.getBoundingClientRect().height / (2 * eggTanFov * d);
+}
+function groundPointAt(cx, cy) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  eggNdc.x = ((cx - rect.left) / rect.width) * 2 - 1;
+  eggNdc.y = -((cy - rect.top) / rect.height) * 2 + 1;
+  eggRay.setFromCamera(eggNdc, camera);
+  const hits = eggRay.intersectObject(ground, false);
+  if (!hits.length) return null;
+  const p = hits[0].point;
+  const r = Math.hypot(p.x, p.z);
+  if (r < SNOW_IN || r > SNOW_OUT) return null;
+  p.y = 0;
+  return p;
+}
+
+/* ---------- 雪地上的粉雪：踩一脚、堆雪人、球落地都用它 ---------- */
+const gpN = 140;
+const gpPos = new Float32Array(gpN * 3);
+const gpVel = new Float32Array(gpN * 3);
+const gpLife = new Float32Array(gpN);
+const gpGeo = new THREE.BufferGeometry();
+gpGeo.setAttribute('position', new THREE.BufferAttribute(gpPos, 3));
+const gpPts = new THREE.Points(gpGeo, new THREE.PointsMaterial({
+  size: 0.055, map: DOT, color: 0xf4f9ff, transparent: true, opacity: 0,
+  depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false
+}));
+gpPts.frustumCulled = false;
+gpPts.visible = false;
+scene.add(gpPts);
+let gpCursor = 0;
+let gpAmp = 0;
+
+function groundPuff(p, n, up) {
+  for (let k = 0; k < n; k++) {
+    const i = (gpCursor++) % gpN;
+    const a = Math.random() * 6.2832;
+    const sp = 0.25 + Math.random() * 0.85;
+    gpPos[i * 3] = p.x + Math.cos(a) * (0.06 + Math.random() * 0.14);
+    gpPos[i * 3 + 1] = 0.03 + Math.random() * 0.12;
+    gpPos[i * 3 + 2] = p.z + Math.sin(a) * (0.06 + Math.random() * 0.14);
+    gpVel[i * 3] = Math.cos(a) * sp * 0.55;
+    gpVel[i * 3 + 1] = (up == null ? 0.8 : up) * (0.45 + Math.random() * 0.95);
+    gpVel[i * 3 + 2] = Math.sin(a) * sp * 0.55;
+    gpLife[i] = 0.55 + Math.random() * 0.5;
+  }
+  gpGeo.getAttribute('position').needsUpdate = true;
+  gpPts.visible = true;
+  gpAmp = 1;
+}
+function updateGroundPuff(dt) {
+  if (!gpPts.visible) return;
+  let alive = 0;
+  for (let i = 0; i < gpN; i++) {
+    if (gpLife[i] <= 0) continue;
+    gpLife[i] -= dt;
+    gpVel[i * 3 + 1] -= 2.6 * dt;
+    gpPos[i * 3] += gpVel[i * 3] * dt;
+    gpPos[i * 3 + 1] += gpVel[i * 3 + 1] * dt;
+    gpPos[i * 3 + 2] += gpVel[i * 3 + 2] * dt;
+    if (gpPos[i * 3 + 1] < 0.01) { gpPos[i * 3 + 1] = 0.01; gpVel[i * 3 + 1] = 0; gpVel[i * 3] *= 0.6; gpVel[i * 3 + 2] *= 0.6; }
+    alive++;
+  }
+  gpGeo.getAttribute('position').needsUpdate = true;
+  gpAmp = Math.max(0, gpAmp - dt * 1.35);
+  gpPts.material.opacity = 0.92 * gpAmp;
+  if (!alive) { gpPts.visible = false; gpPts.material.opacity = 0; }
+}
+
+/* ---------- ① 雪地脚印：在树下雪面上拖着走，20 秒被新雪填平 ---------- */
+function footTexture() {
+  const W = 96, HH = 192;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = HH;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, W, HH);
+  const blob = (cx, cy, rx, ry, a) => {
+    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
+    gr.addColorStop(0, 'rgba(255,255,255,' + a + ')');
+    gr.addColorStop(0.6, 'rgba(255,255,255,' + (a * 0.86) + ')');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr;
+    g.beginPath();
+    g.ellipse(cx, cy, rx, ry, 0, 0, 6.2832);
+    g.fill();
+  };
+  // 前掌宽、脚跟窄，中间收一点腰，中间留出足弓的空
+  blob(W * 0.50, HH * 0.31, W * 0.32, HH * 0.215, 0.95);
+  blob(W * 0.50, HH * 0.44, W * 0.20, HH * 0.075, 0.6);
+  blob(W * 0.50, HH * 0.72, W * 0.245, HH * 0.155, 0.82);
+  // 鞋底横纹：压掉几条，踩痕才像靴底
+  g.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 5; i++) {
+    g.fillStyle = 'rgba(0,0,0,' + (0.5 - i * 0.06).toFixed(2) + ')';
+    g.fillRect(W * 0.22, HH * (0.19 + i * 0.052), W * 0.56, HH * 0.011);
+  }
+  g.globalCompositeOperation = 'source-over';
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const FOOT_N = 400;
+const FOOT_LIFE = 17.0;      // 17 秒后开始被雪盖住
+const FOOT_FADE = 3.0;
+const footGeo = new THREE.PlaneGeometry(0.33, 0.66);
+const footMat = new THREE.MeshBasicMaterial({
+  map: footTexture(), color: 0x7c8da3, transparent: true, opacity: 0.55,
+  depthWrite: false, toneMapped: false
+});
+const feet = new THREE.InstancedMesh(footGeo, footMat, FOOT_N);
+feet.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+feet.frustumCulled = false;
+scene.add(feet);
+const footDummy = new THREE.Object3D();
+const footState = new Array(FOOT_N).fill(null);
+let footCursor = 0;
+let footSide = 1;
+for (let i = 0; i < FOOT_N; i++) {
+  footDummy.position.set(0, -6, 0);
+  footDummy.scale.setScalar(0.0001);
+  footDummy.updateMatrix();
+  feet.setMatrixAt(i, footDummy.matrix);
+}
+feet.instanceMatrix.needsUpdate = true;
+
+function drawFoot(i, k) {
+  const s = footState[i];
+  if (!s) return;
+  footDummy.position.set(s.x, 0.018, s.z);
+  footDummy.rotation.set(-Math.PI / 2, 0, -(s.a + Math.PI / 2));
+  footDummy.scale.setScalar(Math.max(0.0001, k));
+  footDummy.updateMatrix();
+  feet.setMatrixAt(i, footDummy.matrix);
+}
+function addFoot(x, z, dirAng) {
+  const i = footCursor % FOOT_N;
+  footCursor++;
+  // 左右脚各自偏在前进方向的两侧
+  const px = Math.cos(dirAng + Math.PI / 2) * 0.125 * footSide;
+  const pz = Math.sin(dirAng + Math.PI / 2) * 0.125 * footSide;
+  footSide = -footSide;
+  footState[i] = { x: x + px, z: z + pz, a: dirAng, t: nowSec() };
+  drawFoot(i, 1);
+  feet.instanceMatrix.needsUpdate = true;
+}
+function updateFeet() {
+  const now = nowSec();
+  let dirty = false;
+  for (let i = 0; i < FOOT_N; i++) {
+    const s = footState[i];
+    if (!s) continue;
+    const age = now - s.t;
+    if (age > FOOT_LIFE + FOOT_FADE) {
+      footState[i] = null;
+      footDummy.position.set(0, -6, 0);
+      footDummy.scale.setScalar(0.0001);
+      footDummy.updateMatrix();
+      feet.setMatrixAt(i, footDummy.matrix);
+      dirty = true;
+      continue;
+    }
+    if (age > FOOT_LIFE) {
+      drawFoot(i, 1 - (age - FOOT_LIFE) / FOOT_FADE);
+      dirty = true;
+    }
+  }
+  if (dirty) feet.instanceMatrix.needsUpdate = true;
+}
+
+/* 踩雪声：短促的“咯吱”。节流一下，免得一拖一串爆音 */
+let lastStepT = -9;
+function sfxStep() {
+  const now = nowSec();
+  if (now - lastStepT < 0.085) return;
+  lastStepT = now;
+  noiseHit(0.075, { from: 2900 + Math.random() * 900, to: 1350, q: 4.5, gain: 0.05, attack: 0.002 });
+  beep(150 + Math.random() * 40, 0.06, { type: 'triangle', gain: 0.022, to: 92, attack: 0.002 });
+}
+
+/* 拖动落脚印：只有从雪面上按下才算；这时先把镜头旋转让开 */
+let fpOn = false;
+let fpLast = null;
+let fpLastP = null;
+canvas.addEventListener('pointerdown', (e) => {
+  if (globeOrn >= 0) return;
+  const p = groundPointAt(e.clientX, e.clientY);
+  if (!p) return;
+  fpOn = true;
+  fpLast = { x: e.clientX, y: e.clientY };
+  fpLastP = p;
+  controls.enabled = false;
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!fpOn) return;
+  if (Math.hypot(e.clientX - fpLast.x, e.clientY - fpLast.y) < 3) return;
+  const p = groundPointAt(e.clientX, e.clientY);
+  if (!p) return;
+  const dx = p.x - fpLastP.x, dz = p.z - fpLastP.z;
+  if (Math.hypot(dx, dz) < 0.30) return;
+  addFoot(p.x, p.z, Math.atan2(dz, dx));
+  sfxStep();
+  if (Math.random() < 0.55) groundPuff(p, 3, 0.45);
+  fpLast = { x: e.clientX, y: e.clientY };
+  fpLastP = p;
+});
+function endFootDrag() {
+  if (!fpOn) return;
+  fpOn = false;
+  controls.enabled = true;
+}
+canvas.addEventListener('pointerup', endFootDrag);
+canvas.addEventListener('pointercancel', endFootDrag);
+window.addEventListener('pointerup', endFootDrag);
+
+/* ---------- ② 堆雪人：双击雪地空地，最多三个 ---------- */
+const SNOWMEN = [];
+const SNOWMAN_MAX = 3;
+const mSnow = new THREE.MeshStandardMaterial({ color: 0xe9f2ff, roughness: 0.88, metalness: 0, envMap: ENV, envMapIntensity: 0.22 });
+const mCoal = new THREE.MeshStandardMaterial({ color: 0x1d2129, roughness: 0.55, metalness: 0.08, envMap: ENV, envMapIntensity: 0.2 });
+const mNose = new THREE.MeshStandardMaterial({ color: 0xdd7a2b, roughness: 0.65, metalness: 0.02, envMap: ENV, envMapIntensity: 0.24 });
+const mTwig = new THREE.MeshStandardMaterial({ color: 0x6b4b34, roughness: 0.92, metalness: 0 });
+
+function sphereAt(r, x, y, z, mat) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 26, 18), mat || mSnow);
+  m.position.set(x, y, z);
+  return m;
+}
+function buildSnowman(p) {
+  if (SNOWMEN.length >= SNOWMAN_MAX) {
+    toast('雪地里已经三个雪人了 · 点“复位”可以清空', 2800);
+    return;
+  }
+  const g = new THREE.Group();
+  const k = 0.86 + Math.random() * 0.3;    // 每个雪人大小略不同
+  const y0 = 0.30 * k, r0 = 0.42 * k;
+  const r1 = 0.30 * k, y1 = 0.82 * k;
+  const r2 = 0.215 * k, y2 = 1.22 * k;
+
+  const base = sphereAt(r0, 0, y0, 0);
+  const mid = sphereAt(r1, 0, y1, 0);
+  const head = sphereAt(r2, 0, y2, 0);
+  g.add(base, mid, head);
+
+  // 底下一圈碎雪把雪人“坐”进雪里：小而贴，不能摊成一地冰片
+  for (let i = 0; i < 7; i++) {
+    const a = i / 7 * 6.2832 + Math.random() * 0.35;
+    const lump = new THREE.Mesh(snowLump(0.3), mSnow);
+    lump.position.set(Math.cos(a) * r0 * 0.78, 0.03, Math.sin(a) * r0 * 0.78);
+    lump.scale.set(k * (0.19 + Math.random() * 0.09), k * (0.075 + Math.random() * 0.03), k * (0.19 + Math.random() * 0.09));
+    lump.rotation.y = Math.random() * 6.2832;
+    g.add(lump);
+  }
+
+  // 树枝手臂：两节，带一个分叉
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.011 * k, 0.020 * k, 0.52 * k, 6), mTwig);
+    arm.position.set(s * 0.30 * k, 0.90 * k, 0.02);
+    arm.rotation.z = s * 0.95;
+    arm.rotation.x = -0.16;
+    g.add(arm);
+    const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.007 * k, 0.012 * k, 0.18 * k, 5), mTwig);
+    fork.position.set(s * 0.52 * k, 1.02 * k, 0.02);
+    fork.rotation.z = s * 1.7;
+    g.add(fork);
+  }
+
+  // 眼睛、胡萝卜鼻、纽扣
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.023 * k, 10, 8), mCoal);
+    eye.position.set(s * 0.072 * k, y2 + 0.045 * k, r2 * 0.86);
+    g.add(eye);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.038 * k, 0.17 * k, 10), mNose);
+  nose.position.set(0, y2 - 0.005 * k, r2 * 0.92 + 0.055 * k);
+  nose.rotation.x = Math.PI / 2;
+  g.add(nose);
+  for (let i = 0; i < 3; i++) {
+    const by = 0.62 * k + i * 0.13 * k;
+    const bz = Math.sqrt(Math.max(0, r1 * r1 - Math.pow(by - y1, 2))) - 0.012;
+    const btn = new THREE.Mesh(new THREE.SphereGeometry(0.021 * k, 10, 8), mCoal);
+    btn.position.set(0, by, bz);
+    g.add(btn);
+  }
+
+  // 围巾：一圈 + 一条垂下来的尾巴，颜色从彩球调色板里挑
+  const scarfCol = new THREE.Color().setHSL(Math.random(), 0.62, 0.46);
+  const mScarf = new THREE.MeshStandardMaterial({ color: scarfCol, roughness: 0.82, metalness: 0.02, envMap: ENV, envMapIntensity: 0.2 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.185 * k, 0.042 * k, 8, 22), mScarf);
+  ring.position.set(0, 1.075 * k, 0);
+  ring.rotation.x = Math.PI / 2;
+  g.add(ring);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.075 * k, 0.26 * k, 0.028 * k), mScarf);
+  tail.position.set(0.135 * k, 0.96 * k, 0.13 * k);
+  tail.rotation.z = 0.22;
+  tail.rotation.x = 0.12;
+  g.add(tail);
+
+  g.position.set(p.x, 0, p.z);
+  g.rotation.y = Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
+  g.scale.setScalar(0.0001);
+  scene.add(g);
+  SNOWMEN.push({ g, t0: nowSec() });
+  groundPuff(p, 26, 1.15);
+  sfxSnowman();
+  toast(SNOWMEN.length === 1 ? '堆了个雪人 · 双击空地还能再堆' : '又多了一个雪人 · 最多三个', 3000);
+}
+function sfxSnowman() {
+  noiseHit(0.5, { type: 'bandpass', from: 2100, to: 620, q: 0.8, gain: 0.1, attack: 0.03 });
+  beep(120, 0.3, { gain: 0.09, to: 74, attack: 0.01 });
+  [523.25, 659.25, 783.99].forEach((f, i) => beep(f, 0.7, { gain: 0.045, delay: 0.12 + i * 0.07, attack: 0.01 }));
+}
+function clearSnowmen() {
+  for (const s of SNOWMEN) scene.remove(s.g);
+  SNOWMEN.length = 0;
+}
+function updateSnowmen(dt) {
+  const now = nowSec();
+  for (const s of SNOWMEN) {
+    if (s.done) continue;
+    const age = now - s.t0;
+    if (age > 1.2) { s.g.scale.setScalar(1); s.done = true; continue; }
+    // 带一点回弹的“鼓起来”
+    const k = age / 1.2;
+    const e = 1 - Math.pow(1 - k, 3) * Math.cos(k * 7.4);
+    s.g.scale.setScalar(Math.max(0.0001, e));
+  }
+}
+
+/* 双击/点两下雪地：第一下踩一脚雪，第二下堆雪人 */
+let gTapT = -9;
+let gTapP = null;
+function tapGround(p) {
+  const now = nowSec();
+  if (now - gTapT < 0.45 && gTapP && gTapP.distanceTo(p) < 1.7) {
+    gTapT = -9;
+    gTapP = null;
+    buildSnowman(p);
+    return;
+  }
+  gTapT = now;
+  gTapP = p.clone();
+  groundPuff(p, 8, 0.55);
+  sfxStep();
+}
+
+/* ---------- ③ 八音盒：树上挂一只铜铃铛，点它奏 Jingle Bells ---------- */
+const bellPivot = new THREE.Group();
+const bellBody = new THREE.Group();
+const bellPosW = new THREE.Vector3();
+let bellAng = 0, bellVel = 0;
+{
+  const a = 0.22;
+  const r = radiusAt(0.34) * 1.46;
+  const anchor = new THREE.Vector3(Math.sin(a) * r, BASE + 0.34 * H + 0.40, Math.cos(a) * r);
+  const mBrass = new THREE.MeshStandardMaterial({
+    color: 0xe6b45e, metalness: 0.82, roughness: 0.32, envMap: ENV, envMapIntensity: 1.2,
+    emissive: 0x2b1d09, emissiveIntensity: 0.55
+  });
+  const prof = [
+    [0.001, 0.0], [0.072, 0.004], [0.094, 0.020], [0.096, 0.040],
+    [0.070, 0.062], [0.052, 0.090], [0.044, 0.118],
+    [0.036, 0.146], [0.020, 0.166], [0.001, 0.174]
+  ].map((p) => new THREE.Vector2(p[0] * 1.25, p[1] * 1.25));
+  const shell = new THREE.Mesh(new THREE.LatheGeometry(prof, 28), mBrass);
+  bellBody.add(shell);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.093, 0.010, 8, 26), mBrass);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.012;
+  bellBody.add(rim);
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.020, 0.006, 6, 14), mBrass);
+  loop.position.y = 0.238;
+  bellBody.add(loop);
+  // 铃舌
+  const clap = new THREE.Mesh(new THREE.SphereGeometry(0.020, 10, 8), mBrass);
+  clap.position.y = 0.045;
+  bellBody.add(clap);
+
+  bellBody.position.y = -0.50;
+  bellBody.scale.setScalar(1.5);          // 挂饰得看得见，不然只是一颗小铜点
+  bellPivot.add(bellBody);
+  bellPivot.position.copy(anchor);
+  tree.add(bellPivot);
+  // 吊绳
+  const threadGeo = new THREE.BufferGeometry();
+  threadGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
+    0, 0, 0, 0, -0.255, 0
+  ]), 3));
+  bellPivot.add(new THREE.Line(threadGeo, new THREE.LineBasicMaterial({
+    color: 0xd9c9a3, transparent: true, opacity: 0.7
+  })));
+  bellBody.getWorldPosition(bellPosW);
+}
+
+/* Jingle Bells 主题 8 小节：0=C4 1=D 2=E 3=F 4=G 5=A 6=B 7=C5 8=D5 9=E5 */
+const JB_MELODY = [
+  [2, 1], [2, 1], [2, 2],
+  [2, 1], [2, 1], [2, 2],
+  [2, 1], [4, 1], [7, 1], [8, 2],
+  [2, 2],
+  [3, 1], [3, 1], [3, 1], [3, 2],
+  [3, 1], [2, 1], [2, 1], [2, 1],
+  [2, 1], [1, 1], [1, 1], [2, 1],
+  [1, 2], [4, 2],
+  [2, 1], [2, 1], [2, 2],
+  [2, 1], [2, 1], [2, 2],
+  [2, 1], [4, 1], [7, 1], [8, 2],
+  [2, 2],
+  [3, 1], [3, 1], [3, 1], [3, 2],
+  [3, 1], [2, 1], [2, 1], [2, 1],
+  [4, 1], [4, 1], [3, 1], [1, 1],
+  [0, 3]
+];
+let bellBusy = -99;
+function bellNote(hz, delay) {
+  beep(hz, 1.15, { gain: 0.072, attack: 0.004, delay: delay });
+  beep(hz * 2.02, 0.6, { gain: 0.024, attack: 0.003, delay: delay });
+  beep(hz * 3.01, 0.34, { gain: 0.010, attack: 0.003, delay: delay });
+  noiseHit(0.09, { from: 5200, to: 3000, q: 5, gain: 0.018, attack: 0.002, delay: delay });
+}
+function flashBand(n) {
+  const now = nowSec();
+  for (let i = 0; i < BULBS; i++) {
+    if (noteBandOf(i) !== n) continue;
+    if (Math.random() > 0.16) continue;
+    bulbPop[i] = now;
+    bulbKick[i] = now;
+  }
+}
+function swingBell(k) {
+  bellVel += (Math.random() < 0.5 ? -1 : 1) * k * (0.9 + Math.random() * 0.9);
+}
+function playJingleBells() {
+  const now = nowSec();
+  if (now - bellBusy < 1.0) return;
+  bellBusy = now;
+  audioReady();
+  const spb = 0.27;                 // 一拍多长
+  let bt = 0;
+  for (const ev of JB_MELODY) {
+    const n = ev[0], beats = ev[1];
+    bellNote(NOTE_HZ[n], bt);
+    const at = bt;
+    setTimeout(() => { flashBand(n); swingBell(0.55); }, Math.round(at * 1000));
+    bt += beats * spb;
+  }
+  toast('八音盒 · Jingle Bells', 3200);
+}
+function updateBell(dt) {
+  bellVel += (-bellAng * 30 - bellVel * 3.6) * dt;
+  bellAng += bellVel * dt;
+  bellPivot.rotation.z = bellAng;
+  bellBody.getWorldPosition(bellPosW);
+}
+
+/* ---------- ④ 真实时间：极光 / 金色雪 / 倒计时 ---------- */
+function dateInfo() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const now = d.getTime();
+  const thisXmas = new Date(y, 11, 25, 0, 0, 0).getTime();
+  const sameDay = d.getMonth() === 11 && d.getDate() === 25;
+  let target = thisXmas;
+  let nextYear = false;
+  if (now > thisXmas + 36 * 3600 * 1000) { target = new Date(y + 1, 11, 25, 0, 0, 0).getTime(); nextYear = true; }
+  return { days: Math.max(0, Math.ceil((target - now) / 86400000)), sameDay, nextYear };
+}
+const countEl = document.createElement('p');
+countEl.className = 'sub';
+countEl.id = 'subCount';
+countEl.style.cssText = 'margin-top:7px;font-size:11px;letter-spacing:.32em;color:rgba(233,238,248,.28);font-weight:300;';
+{
+  const header = document.querySelector('header') || document.querySelector('.header');
+  if (header) header.appendChild(countEl);
+}
+function paintCountdown() {
+  const s = dateInfo();
+  if (s.sameDay) countEl.textContent = '就 是 今 天';
+  else countEl.textContent = '距 ' + (s.nextYear ? '下 个 ' : '') + '圣 诞 还 有 ' + s.days + ' 天';
+}
+paintCountdown();
+setInterval(paintCountdown, 60000);
+
+function auroraWindow() {
+  const d = new Date();
+  const m = d.getMonth(), day = d.getDate();
+  const h = d.getHours() + d.getMinutes() / 60;
+  if (m === 11 && day === 24 && h >= 20) return true;
+  if (m === 11 && day === 25 && h < 6) return true;
+  return false;
+}
+function goldenWindow() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const a = new Date(y, 11, 25, 23, 30, 0).getTime();
+  const b = new Date(y, 11, 26, 0, 30, 0).getTime();
+  return d.getTime() >= a && d.getTime() <= b;
+}
+
+function ribbonTexture(rgb) {
+  const W = 128, HH = 256;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = HH;
+  const g = c.getContext('2d');
+  const gv = g.createLinearGradient(0, 0, 0, HH);
+  gv.addColorStop(0.00, 'rgba(' + rgb + ',0)');
+  gv.addColorStop(0.18, 'rgba(' + rgb + ',0.30)');
+  gv.addColorStop(0.42, 'rgba(' + rgb + ',0.72)');
+  gv.addColorStop(0.72, 'rgba(' + rgb + ',0.26)');
+  gv.addColorStop(1.00, 'rgba(' + rgb + ',0)');
+  g.fillStyle = gv;
+  g.fillRect(0, 0, W, HH);
+  // 极光不是一片均匀的光雾，而是一层层竖着垂下来的光帘：叠一批细竖条
+  for (let i = 0; i < 46; i++) {
+    const x = Math.random() * W;
+    const w = 0.6 + Math.random() * 2.4;
+    const a = 0.08 + Math.random() * 0.5;
+    const top = Math.random() * HH * 0.3;
+    const bot = top + HH * (0.35 + Math.random() * 0.6);
+    const gl = g.createLinearGradient(0, top, 0, bot);
+    gl.addColorStop(0, 'rgba(' + rgb + ',0)');
+    gl.addColorStop(0.35, 'rgba(' + rgb + ',' + (a * 0.8).toFixed(3) + ')');
+    gl.addColorStop(0.7, 'rgba(' + rgb + ',' + a.toFixed(3) + ')');
+    gl.addColorStop(1, 'rgba(' + rgb + ',0)');
+    g.fillStyle = gl;
+    g.fillRect(x, top, w, bot - top);
+  }
+  const gh = g.createLinearGradient(0, 0, W, 0);
+  gh.addColorStop(0, 'rgba(0,0,0,0)');
+  gh.addColorStop(0.45, 'rgba(0,0,0,1)');
+  gh.addColorStop(0.55, 'rgba(0,0,0,1)');
+  gh.addColorStop(1, 'rgba(0,0,0,0)');
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = gh;
+  g.fillRect(0, 0, W, HH);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const AURORA = [];
+{
+  const bandTex = [
+    ribbonTexture('110,232,186'),
+    ribbonTexture('96,190,240'),
+    ribbonTexture('150,236,196')
+  ];
+  const conf = [
+    { x: -14, y: 15.4, s: 42, o: 0.40, k: 0.13 },
+    { x: 1, y: 17.6, s: 36, o: 0.32, k: -0.09 },
+    { x: 15, y: 14.2, s: 32, o: 0.30, k: 0.11 },
+    { x: -3, y: 12.6, s: 28, o: 0.22, k: 0.07 }
+  ];
+  for (let i = 0; i < conf.length; i++) {
+    const cf = conf[i];
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: bandTex[i % bandTex.length], transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    sp.position.set(cf.x, cf.y, -46 - i * 3);
+    sp.scale.set(cf.s, cf.s * 0.46, 1);
+    sp.userData = cf;
+    sp.visible = false;
+    scene.add(sp);
+    AURORA.push(sp);
+  }
+}
+let auroraOnNow = auroraWindow();
+let goldOnNow = goldenWindow();
+let goldDone = false;
+
+function setAurora(on) {
+  auroraOnNow = on;
+  for (const sp of AURORA) {
+    sp.visible = on;
+    sp.material.opacity = on ? sp.userData.o * 0.9 : 0;
+  }
+}
+function applyGolden(on) {
+  goldOnNow = on;
+  if (on) {
+    snowField.material.color.setHex(0xf7d79a);
+    if (!goldDone) {
+      goldDone = true;
+      setTimeout(() => { startShow('Merry Christmas, Shun', { gold: true }); }, 2600);
+      toast('金色圣诞 · 祝你圣诞快乐', 4200);
+    }
+  } else {
+    snowField.material.color.setHex(0xe6f0ff);
+  }
+}
+setAurora(auroraOnNow);
+applyGolden(goldOnNow);
+function updateAurora(dt, t) {
+  if (!auroraOnNow && !auroraOpen) return;
+  for (let i = 0; i < AURORA.length; i++) {
+    const sp = AURORA[i];
+    const cf = sp.userData;
+    const sway = Math.sin(t * cf.k + i * 1.7);
+    sp.position.x = cf.x + sway * 3.4;
+    sp.position.y = cf.y + Math.sin(t * cf.k * 1.6 + i) * 0.7;
+    sp.material.rotation = sway * 0.06;
+    const target = auroraOnNow ? cf.o : 0;
+    sp.material.opacity += (target * (0.72 + 0.28 * Math.sin(t * 0.42 + i)) - sp.material.opacity) * Math.min(1, dt * 1.2);
+  }
+}
+let auroraOpen = false;
+
+/* ---------- ⑥ 北极星 + 星轨 ---------- */
+const POLE = new THREE.Vector3(-11.5, 12.0, -20.0);
+const poleStar = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glowTexture('rgba(226,242,255,ALPHA)'), color: 0xe4f2ff, transparent: true,
+  opacity: 0.86, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+}));
+poleStar.position.copy(POLE);
+poleStar.scale.setScalar(1.15);
+scene.add(poleStar);
+
+const TRAIL_RINGS = 11;
+const trailRings = [];
+{
+  // 星轨 = 一圈圈同心弧：每条弧只把“已经走过的那一段”画出来、一点点长，
+  // 就是长曝光延时摄影里星星绕北极星转出来的痕迹
+  for (let k = 0; k < TRAIL_RINGS; k++) {
+    const r = 0.82 + k * 0.56;
+    const seg = 150;
+    const pos = new Float32Array((seg + 1) * 3);
+    for (let j = 0; j <= seg; j++) {
+      const a = 0.55 + (j / seg) * 6.2832;
+      pos[j * 3] = POLE.x + Math.cos(a) * r;
+      pos[j * 3 + 1] = POLE.y + Math.sin(a) * r;
+      pos[j * 3 + 2] = POLE.z;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.LineBasicMaterial({
+      color: 0xbdd8ff, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    });
+    const ln = new THREE.Line(g, m);
+    ln.frustumCulled = false;
+    ln.visible = false;
+    scene.add(ln);
+    trailRings.push({ ln: ln, seg: seg });
+  }
+}
+let trailT = -1;
+const TRAIL_DUR = 6.0;
+
+function startStarTrails() {
+  if (trailT >= 0 && trailT < TRAIL_DUR - 0.6) return;
+  trailT = 0;
+  for (let k = 0; k < trailRings.length; k++) {
+    trailRings[k].ln.visible = true;
+    trailRings[k].ln.material.opacity = 0;
+  }
+  sfxTrail();
+  toast('北极星 · 星星绕着它转出星轨', 3200);
+}
+function sfxTrail() {
+  [523.25, 783.99, 1046.5, 1568.0].forEach((f, i) => {
+    beep(f, 1.5, { gain: 0.04, delay: i * 0.16, attack: 0.5, to: f * 1.5 });
+  });
+  noiseHit(3.4, { type: 'bandpass', from: 320, to: 3600, q: 0.8, gain: 0.05, attack: 1.1 });
+}
+function updateTrails(dt) {
+  if (trailT < 0) return;
+  trailT += dt;
+  if (trailT > TRAIL_DUR) {
+    trailT = -1;
+    for (let k = 0; k < trailRings.length; k++) trailRings[k].ln.visible = false;
+    return;
+  }
+  const prog = Math.min(1, trailT / TRAIL_DUR);
+  const env = 1 - smoothstep(0.76, 1, prog);
+  for (let k = 0; k < trailRings.length; k++) {
+    const o = trailRings[k];
+    let q = (prog - k * 0.036) / 0.62;
+    q = q < 0 ? 0 : (q > 1 ? 1 : q);
+    o.ln.geometry.setDrawRange(0, Math.max(2, Math.floor((o.seg + 1) * q)));
+    // 内圈先亮、外圈后追，整体再随包络收掉
+    o.ln.material.opacity = 0.62 * env * (0.72 + 0.28 * (1 - k / TRAIL_RINGS));
+  }
+  poleStar.material.opacity = 0.86 + 0.5 * env;
+  poleStar.scale.setScalar(1.5 + 0.5 * env);
+}
+
+/* ---------- ⑤ 雪崩：1.2 秒内连点树顶星 5 次 ---------- */
+let avaCool = -99;
+function avalanche() {
+  const now = nowSec();
+  if (now - avaCool < 4) return;
+  avaCool = now;
+  snowPile = Math.max(snowPile, 0.95);
+  pileTarget = 0;
+  updatePile();
+  puffBurst();
+  setTimeout(puffBurst, 120);
+  setTimeout(puffBurst, 270);
+  screenShake(0.85, 0.9);
+  sfxAvalanche();
+  toast('雪崩 · 整棵树的雪一起滑下来了', 3400);
+  setTimeout(() => {
+    pileTarget = 0.17;
+    snowPile = 0.02;
+    updatePile();
+  }, 1950);
+}
+function sfxAvalanche() {
+  beep(38, 2.4, { type: 'sine', gain: 0.16, attack: 0.25, to: 27 });
+  noiseHit(2.2, { type: 'lowpass', from: 1500, to: 170, q: 0.7, gain: 0.17, attack: 0.2 });
+  noiseHit(1.3, { type: 'bandpass', from: 3200, to: 560, q: 0.6, gain: 0.1, attack: 0.05 });
+  for (let i = 0; i < 7; i++) {
+    noiseHit(0.5, { from: 1700 + Math.random() * 1300, to: 380, q: 1.2, gain: 0.05, attack: 0.02, delay: 0.3 + i * 0.18 });
+  }
+}
+let shkAmp = 0, shkDur = 0, shkT = 0;
+function screenShake(amp, dur) {
+  shkAmp = amp; shkDur = dur; shkT = 0;
+}
+function updateShake(dt) {
+  if (shkDur <= 0) return;
+  shkT += dt;
+  if (shkT >= shkDur) {
+    shkDur = 0;
+    canvas.style.transform = '';
+    return;
+  }
+  const k = 1 - shkT / shkDur;
+  const a = shkAmp * k * k;
+  const dx = (Math.random() - 0.5) * 16 * a;
+  const dy = (Math.random() - 0.5) * 16 * a;
+  const rz = (Math.random() - 0.5) * 0.5 * a;
+  canvas.style.transform = 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) rotate(' + rz.toFixed(3) + 'deg) scale(1.014)';
+}
+
+/* ---------- ⑦ 彩球掉落：同一颗连点三次掉进雪里，再点飞回 ---------- */
+let fallBall = null;
+let fallState = null;
+function ensureFallBall(col, size) {
+  if (!fallBall) {
+    fallBall = new THREE.Mesh(new THREE.SphereGeometry(1, 26, 18), new THREE.MeshStandardMaterial({
+      color: 0xffffff, metalness: 0.66, roughness: 0.24, envMap: ENV, envMapIntensity: 0.9
+    }));
+    fallBall.visible = false;
+    scene.add(fallBall);
+  }
+  fallBall.material.color.copy(col);
+  fallBall.scale.setScalar(size);
+}
+function sfxDrop() {
+  beep(210, 0.16, { gain: 0.09, to: 118, attack: 0.004 });
+  noiseHit(0.18, { from: 1900, to: 620, q: 2.2, gain: 0.05, attack: 0.004 });
+}
+function sfxThud() {
+  beep(96, 0.24, { gain: 0.1, to: 52, attack: 0.005 });
+  noiseHit(0.3, { type: 'lowpass', from: 1400, to: 300, q: 0.8, gain: 0.07, attack: 0.005 });
+}
+function dropOrn(i) {
+  const od = ornData[i];
+  if (od.hidden) return;
+  if (globeOrn === i) closeGlobe();
+  ensureFallBall(od.col, od.size);
+  const home = new THREE.Vector3(od.x, od.y, od.z);
+  od.hidden = true;
+  placeOrn(i);
+  ornBalls.instanceMatrix.needsUpdate = true;
+  ornCaps.instanceMatrix.needsUpdate = true;
+  // 掉下来的初速度朝树外：球是顺着枝条滑出去再落地的，不然它只会砸在树根底下看不见
+  const out = new THREE.Vector3(od.x, 0, od.z);
+  if (out.lengthSq() < 1e-4) out.set(0, 0, 1);
+  out.normalize();
+  fallState = {
+    i: i,
+    p: home.clone(),
+    home: home.clone(),
+    from: home.clone(),
+    v: new THREE.Vector3(
+      out.x * 1.45 + (Math.random() - 0.5) * 0.4,
+      0.45,
+      Math.abs(out.z) * 1.1 + 1.15 + (Math.random() - 0.5) * 0.4
+    ),
+    r: od.size,
+    mode: 'fall',
+    spin: 0,
+    t: 0
+  };
+  fallBall.visible = true;
+  fallBall.position.copy(fallState.p);
+  sfxDrop();
+  toast('扑通 · 球掉进雪里了，再点它一下挂回去', 3600);
+}
+function restoreOrn(i) {
+  ornData[i].hidden = false;
+  placeOrn(i);
+  ornBalls.instanceMatrix.needsUpdate = true;
+  ornCaps.instanceMatrix.needsUpdate = true;
+  pokeOrnament(i);
+  sfxOrn(ornData[i].size);
+}
+function popOrnBack() {
+  if (!fallState || fallState.mode === 'back') return;
+  fallState.mode = 'back';
+  fallState.from = fallState.p.clone();
+  fallState.t = 0;
+  sfxOrn(fallState.r);
+  toast('挂回去了', 1600);
+}
+function updateFallBall(dt) {
+  if (!fallState) return;
+  const s = fallState;
+  if (s.mode === 'fall') {
+    s.t += dt;
+    s.v.y -= 15 * dt;
+    s.p.addScaledVector(s.v, dt);
+    const floor = s.r * 0.95;
+    if (s.p.y <= floor) {
+      s.p.y = floor;
+      if (s.v.y < -0.5) {
+        s.v.y = -s.v.y * 0.42;
+        s.v.x *= 0.74;
+        s.v.z *= 0.74;
+        groundPuff(s.p, 9, 0.6);
+        sfxThud();
+      } else {
+        s.v.y = 0;
+        s.mode = 'ground';
+      }
+    }
+    s.spin += Math.hypot(s.v.x, s.v.z) * dt * 3;
+    fallBall.rotation.set(s.spin, 0.4, s.spin * 0.4);
+  } else if (s.mode === 'ground') {
+    s.p.addScaledVector(s.v, dt);
+    s.v.x *= Math.max(0, 1 - 3.2 * dt);
+    s.v.z *= Math.max(0, 1 - 3.2 * dt);
+    const rr = Math.hypot(s.p.x, s.p.z);
+    if (rr > SNOW_OUT) { s.v.x *= -0.5; s.v.z *= -0.5; }
+    s.spin += Math.hypot(s.v.x, s.v.z) * dt * 3.4;
+    fallBall.rotation.set(s.spin, s.p.x * 0.3, s.spin * 0.5);
+  } else if (s.mode === 'back') {
+    s.t += dt;
+    const k = Math.min(1, s.t / 0.9);
+    const e = k * k * (3 - 2 * k);
+    fallBall.position.copy(s.from).lerp(s.home, e);
+    fallBall.position.y += Math.sin(Math.PI * k) * 1.7;
+    fallBall.rotation.y += dt * 8;
+    if (k >= 1) {
+      restoreOrn(s.i);
+      fallState = null;
+      fallBall.visible = false;
+      return;
+    }
+  }
+  fallBall.position.copy(s.p);
+}
+
+/* ---------- ⑧ 标题字母化雪：双击 “Merry Christmas”，每个字母碎成雪飘走 ---------- */
+const titleEl = document.querySelector('.title');
+let titleSplit = false;
+let titleAwayT = 0;
+function ensureTitleSpans() {
+  if (titleSplit || !titleEl) return;
+  const txt = titleEl.textContent;
+  titleEl.textContent = '';
+  for (const ch of txt) {
+    const sp = document.createElement('span');
+    sp.textContent = ch === ' ' ? '\u00a0' : ch;
+    sp.style.display = 'inline-block';
+    sp.style.position = 'relative';
+    sp.style.transformOrigin = '50% 70%';
+    sp.style.transition = 'transform .95s cubic-bezier(.3,.72,.2,1), opacity .85s ease';
+    titleEl.appendChild(sp);
+  }
+  titleEl.style.pointerEvents = 'auto';
+  titleSplit = true;
+}
+function lettersAway() {
+  ensureTitleSpans();
+  if (!titleEl || titleAwayT > 0) return;
+  const spans = titleEl.children;
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i];
+    sp.style.transitionDelay = (0.01 + Math.random() * 0.55).toFixed(2) + 's';
+    sp.style.opacity = '0';
+  }
+  titleFlakes();
+  titleAwayT = 2.7;
+  sfxLetters();
+}
+function titleFlakes() {
+  // 标题化雪：字母淡掉的同时，从标题这一行撒出一把雪花往下飘走，落完自己删除
+  if (!titleEl || !titleEl.getBoundingClientRect) return;
+  const r = titleEl.getBoundingClientRect();
+  if (r.width < 40) return;
+  const n = isSmall ? 16 : 26;
+  for (let i = 0; i < n; i++) {
+    const d = document.createElement('div');
+    const sz = 2.5 + Math.random() * 4.5;
+    const x = r.left + 16 + Math.random() * (r.width - 32);
+    const y = r.top + 8 + Math.random() * (r.height - 16);
+    d.style.cssText = 'position:fixed;left:' + x.toFixed(1) + 'px;top:' + y.toFixed(1) + 'px;' +
+      'width:' + sz.toFixed(1) + 'px;height:' + sz.toFixed(1) + 'px;border-radius:50%;' +
+      'background:radial-gradient(circle at 42% 38%,rgba(255,255,255,.98),rgba(226,240,255,.55) 55%,rgba(200,220,255,0) 100%);' +
+      'pointer-events:none;z-index:5;will-change:transform,opacity;' +
+      'transition:transform 1.45s cubic-bezier(.22,.55,.28,1),opacity 1.3s ease;';
+    document.body.appendChild(d);
+    const dx = (Math.random() - 0.5) * 110;
+    const dy = 34 + Math.random() * 96;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      d.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(' + (0.35 + Math.random() * 0.4).toFixed(2) + ')';
+      d.style.opacity = '0';
+    }));
+    setTimeout(() => { if (d.parentNode) d.parentNode.removeChild(d); }, 1900);
+  }
+}
+function lettersBack() {
+  if (!titleEl) return;
+  const spans = titleEl.children;
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i];
+    sp.style.transitionDelay = (0.02 + Math.random() * 0.4).toFixed(2) + 's';
+    sp.style.opacity = '';
+  }
+}
+function sfxLetters() {
+  noiseHit(0.9, { from: 5200, to: 1400, q: 0.7, gain: 0.07, attack: 0.05 });
+  for (let i = 0; i < 8; i++) {
+    beep(1800 + Math.random() * 2400, 0.22, { type: 'triangle', gain: 0.014, delay: 0.05 + Math.random() * 0.5 });
+  }
+}
+function updateTitle(dt) {
+  if (titleAwayT <= 0) return;
+  titleAwayT -= dt;
+  if (titleAwayT <= 0) {
+    lettersBack();
+    setTimeout(() => {
+      if (!titleEl) return;
+      for (const sp of titleEl.children) sp.style.transitionDelay = '';
+    }, 1200);
+  }
+}
+let titleTapT = -9;
+if (titleEl) {
+  titleEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+  const onTitleTap = (e) => {
+    e.stopPropagation();
+    const now = nowSec();
+    if (now - titleTapT < 0.62) {
+      titleTapT = -9;
+      lettersAway();
+    } else {
+      titleTapT = now;
+    }
+  };
+  titleEl.addEventListener('pointerup', onTitleTap);
+  titleEl.addEventListener('dblclick', (e) => { e.stopPropagation(); lettersAway(); });
+}
+
+/* ---------- ⑨ 吹气：长按“音效”开麦克风，持续吹气就把雪吹歪 ---------- */
+let blowOn = false;
+let blowStream = null;
+let blowAnalyser = null;
+let blowData = null;
+let windNode = null;
+let windGain = null;
+let blowLevel = 0;
+function startBlow() {
+  if (blowOn) return;
+  const md = navigator.mediaDevices;
+  if (!md || !md.getUserMedia) { toast('这台设备不支持麦克风', 2600); return; }
+  md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+    .then((st) => {
+      const ctx = audioReady();
+      if (!ctx) { st.getTracks().forEach((t) => t.stop()); return; }
+      blowStream = st;
+      const src = ctx.createMediaStreamSource(st);
+      blowAnalyser = ctx.createAnalyser();
+      blowAnalyser.fftSize = 1024;
+      blowAnalyser.smoothingTimeConstant = 0.5;
+      src.connect(blowAnalyser);
+      blowData = new Uint8Array(blowAnalyser.frequencyBinCount);
+      windNode = ctx.createBufferSource();
+      windNode.buffer = noiseBuffer();
+      windNode.loop = true;
+      const wf = ctx.createBiquadFilter();
+      wf.type = 'lowpass';
+      wf.frequency.value = 760;
+      wf.Q.value = 0.6;
+      windGain = ctx.createGain();
+      windGain.gain.value = 0.0001;
+      windNode.connect(wf);
+      wf.connect(windGain);
+      windGain.connect(sfxBus);
+      windNode.start();
+      blowOn = true;
+      toast('吹气已开 · 对着麦克风吹，30 秒后自动关', 4200);
+      setTimeout(stopBlow, 30000);
+    })
+    .catch(() => {
+      toast('没能打开麦克风 · 需要允许麦克风权限才吹得动', 3600);
+    });
+}
+function stopBlow() {
+  if (!blowOn) return;
+  blowOn = false;
+  try { if (windGain) windGain.gain.value = 0.0001; } catch (err) {}
+  try { if (windNode) windNode.stop(); } catch (err) {}
+  windNode = null;
+  if (blowStream) {
+    blowStream.getTracks().forEach((t) => t.stop());
+    blowStream = null;
+  }
+  blowAnalyser = null;
+  blowLevel = 0;
+  toast('吹气已关', 1600);
+}
+function updateBlow(dt, t) {
+  if (!blowOn || !blowAnalyser) return;
+  blowAnalyser.getByteFrequencyData(blowData);
+  let sum = 0;
+  for (let i = 1; i < 10; i++) sum += blowData[i];
+  const avg = sum / 9 / 255;
+  const target = Math.min(1, Math.max(0, (avg - 0.055) * 3.4));
+  blowLevel += (target - blowLevel) * Math.min(1, dt * 9);
+  if (windGain) {
+    const g = 0.0001 + blowLevel * 0.14;
+    try { windGain.gain.setTargetAtTime(g, audioReady().currentTime, 0.08); } catch (err) {}
+  }
+  applyWind(blowLevel, dt, t);
+}
+function applyWind(k, dt, t) {
+  if (k < 0.02) return;
+  // 雪整体被吹向一侧：直接推飘雪的点
+  const arr = snowPosAttr.array;
+  const push = k * 9 * dt;
+  for (let i = 0; i < SNOW; i++) arr[i * 3] += push;
+  snowPosAttr.needsUpdate = true;
+  // 树冠跟着晃
+  if (Math.random() < k * 0.35) {
+    const tt = 0.12 + Math.random() * 0.82;
+    const a = Math.random() * Math.PI * 2;
+    const rr = radiusAt(tt) * (0.7 + Math.random() * 0.3);
+    rustleLeaves(new THREE.Vector3(Math.cos(a) * rr, BASE + tt * H, Math.sin(a) * rr));
+  }
+  // 雪地上卷起一点粉雪
+  if (k > 0.35 && Math.random() < 0.12) {
+    const a = Math.random() * 6.2832;
+    const rr = 4 + Math.random() * 6;
+    groundPuff(new THREE.Vector3(Math.cos(a) * rr, 0, Math.sin(a) * rr), 3, 0.5);
+  }
+}
+
+/* ---------- 交互接线：铃铛 / 北极星 / 掉落的球 / 地面 ---------- */
+function eggHitTest(cx, cy) {
+  const s1 = eggToScreen(bellPosW);
+  if (s1 && Math.hypot(s1.x - cx, s1.y - cy) < Math.max(16, eggPxR(bellPosW, 0.19) * 2.2)) return { type: 'bell' };
+  const s2 = eggToScreen(POLE);
+  if (s2 && Math.hypot(s2.x - cx, s2.y - cy) < 26) return { type: 'pole' };
+  if (fallState && fallBall && fallBall.visible) {
+    const s3 = eggToScreen(fallState.p);
+    if (s3 && Math.hypot(s3.x - cx, s3.y - cy) < Math.max(16, eggPxR(fallState.p, fallState.r) * 1.6)) return { type: 'fallen' };
+  }
+  return null;
+}
+function tapBell() {
+  swingBell(1.0);
+  playJingleBells();
+}
+
+/* ---------- 每帧推进 ---------- */
+function updateEggs2(dt, t, nowS) {
+  updateFeet();
+  updateSnowmen(dt);
+  updateBell(dt);
+  updateGroundPuff(dt);
+  updateTrails(dt);
+  updateFallBall(dt);
+  updateTitle(dt);
+  updateAurora(dt, t);
+  updateShake(dt);
+  updateBlow(dt, t);
+  if (!goldOnNow && goldenWindow()) applyGolden(true);
+  if (goldOnNow && !goldenWindow()) applyGolden(false);
+  if (!auroraOnNow && auroraWindow()) setAurora(true);
+}
+
+mark('eggs2_built');
+
+/* ---------- 调试入口（?dbg=1 时挂到 __dbg 上） ---------- */
+if (window.__dbg) {
+  Object.assign(window.__dbg, {
+    eggs: {
+      foot: (x0, z0, n, ang) => {
+        let x = x0 == null ? -1.6 : x0;
+        let z = z0 == null ? 7.2 : z0;
+        const a = ang == null ? 0.35 : ang;
+        const cnt = n == null ? 10 : n;
+        for (let i = 0; i < cnt; i++) {
+          addFoot(x, z, a);
+          x += Math.cos(a) * 0.62;
+          z += Math.sin(a) * 0.62;
+        }
+        return { feet: footState.filter((s) => s).length };
+      },
+      man: (x, z) => { buildSnowman(new THREE.Vector3(x == null ? 2.4 : x, 0, z == null ? 6.2 : z)); return SNOWMEN.length; },
+      men: () => SNOWMEN.length,
+      bell: () => { playJingleBells(); return true; },
+      ava: () => { avalanche(); return +snowPile.toFixed(2); },
+      trail: () => { startStarTrails(); return true; },
+      drop: (i) => { dropOrn(i); return fallState ? { i, mode: fallState.mode } : null; },
+      back: () => { popOrnBack(); return fallState ? fallState.mode : null; },
+      fall: () => (fallState ? { i: fallState.i, mode: fallState.mode, y: +fallState.p.y.toFixed(2), x: +fallState.p.x.toFixed(2), z: +fallState.p.z.toFixed(2) } : null),
+      stepFall: (n) => { for (let k = 0; k < (n || 1); k++) updateFallBall(1 / 60); return fallState ? { mode: fallState.mode, y: +fallState.p.y.toFixed(2) } : null; },
+      title: () => { lettersAway(); return titleAwayT; },
+      wind: (k) => { applyWind(k == null ? 0.8 : k, 1 / 60, clock.elapsedTime); return true; },
+      bore: (k) => { blowLevel = k == null ? 0.6 : k; applyWind(blowLevel, 1 / 60, clock.elapsedTime); return blowLevel; },
+      aurora: (on) => { auroraOpen = on !== false; setAurora(on !== false); return true; },
+      gold: (on) => { applyGolden(on !== false); return goldOnNow; },
+      count: () => countEl.textContent,
+      pole: () => { const s = eggToScreen(POLE); return s ? [Math.round(s.x), Math.round(s.y)] : null; },
+      bellAt: () => { const s = eggToScreen(bellPosW); return s ? [Math.round(s.x), Math.round(s.y)] : null; },
+      trailAt: (k) => { trailT = Math.max(0.001, k * TRAIL_DUR); for (let j = 0; j < trailRings.length; j++) trailRings[j].ln.visible = true; updateTrails(0.0001); return [trailT, trailRings[0].ln.visible]; },
+      show: (text, gold) => { textGold = !!gold; sampleText(text || 'shun'); layoutText(); progress = 1; progressTarget = 1; disperse = 0; phase = 'hold'; phaseT = 0; return textNow; },
+      manFinal: (x, z) => { buildSnowman(new THREE.Vector3(x == null ? 2.3 : x, 0, z == null ? 4.2 : z)); const m = SNOWMEN[SNOWMEN.length - 1]; if (m) { m.g.scale.setScalar(1); m.done = true; } return SNOWMEN.length; },
+    }
+  });
+}
+
 /* ===================== 动画循环 ===================== */
 const clock = new THREE.Clock();
 const tmpColor = new THREE.Color();
@@ -61898,6 +63098,9 @@ renderer.setAnimationLoop(() => {
     textGlow.visible = false;
   }
 
+
+  /* 第二批彩蛋：脚印 / 雪人 / 铃铛 / 星轨 / 掉落的球 / 极光 / 标题 / 吹气 */
+  updateEggs2(dt, t, nowS);
   /* 雪字在的时候先别转镜头 */
   controls.autoRotate = autoRotate && phase === 'idle';
   controls.update();

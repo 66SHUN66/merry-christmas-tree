@@ -60360,26 +60360,33 @@ function tapStar() {
   }, 250);
 }
 
-/* ---------- ② 会弹的灯珠：连点同一条灯带上的 5 颗 → 变音阶，点哪颗响哪颗 ---------- */
+/* ---------- ② 会弹的灯珠：连点同一条灯带上的 2 颗 → 变音阶，点哪颗响哪颗 ---------- */
 const NOTE_HZ = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25, 587.33, 659.25];
 const NOTE_HEX = [0xff6b4a, 0xff9a3c, 0xffc75f, 0xffe89a, 0xd6f0a4, 0x9fe6b0, 0x74dcd6, 0x74c6f0, 0x94a1f5, 0xb58ef0];
 let scaleMode = false;
 let scaleIdleT = 0;            // 音阶模式下最后一次弹琴的时刻（闲置就退出）
 let scaleSaved = null;         // 进音阶前的灯色，退出时原样还回去
-const bulbHist = [];           // 最近的灯珠点击（判“同一条灯带上的 5 颗”）
+const bulbHist = [];           // 最近的灯珠点击（判“同一条灯带上的 2 颗”）
 
+// 灯串是一根绕了 8 圈的螺旋，一圈就是肉眼看到的一条“灯带”：
+// 灯珠的高度能反推它在整个螺旋上的参数，取整就得到它属于第几圈
+function bulbTurnOf(i) {
+  const f = (bulbPos[i * 3 + 1] - (BASE + 0.22)) / Math.max(0.001, H - 0.5);
+  return Math.floor(f * 8);
+}
 // 音高按灯珠在树上的高度分 10 档：底下是 do，往上爬到高音 mi
 function noteBandOf(i) {
   const f = Math.min(1, Math.max(0, (bulbPos[i * 3 + 1] - (BASE + 0.22)) / Math.max(0.001, H - 0.5)));
   return Math.min(NOTE_HZ.length - 1, Math.floor(f * NOTE_HZ.length));
 }
 function enterScale(ids) {
+  ids = ids || [];
   scaleMode = true;
   scaleIdleT = nowSec();
   bulbHist.length = 0;
   scaleSaved = bulbBase.map((c) => c.clone());
   for (let i = 0; i < BULBS; i++) bulbBase[i].set(NOTE_HEX[noteBandOf(i)]);
-  // 这 5 颗自己先 do–re–mi–fa–sol 唱一遍，才听得懂它变成了琴键
+  // 这 2 颗自己先唱两个音，才听得懂它变成了琴键
   ids.forEach((id, k) => {
     setTimeout(() => {
       const n = nowSec();
@@ -60412,13 +60419,15 @@ function tapBulb(i) {
     return;
   }
   bulbHist.push({ i, t: now });
-  while (bulbHist.length && now - bulbHist[0].t > 5.5) bulbHist.shift();
-  if (bulbHist.length > 8) bulbHist.shift();
-  if (bulbHist.length >= 5) {
-    const last5 = bulbHist.slice(-5);
-    const ids = last5.map((h) => h.i).sort((a, b) => a - b);
-    // 索引进得去 14 颗，说明这 5 下都落在同一小段灯带上
-    if (now - last5[0].t < 5.5 && ids[4] - ids[0] <= 14) { enterScale(ids); return; }
+  while (bulbHist.length && now - bulbHist[0].t > 3.2) bulbHist.shift();
+  if (bulbHist.length > 3) bulbHist.shift();
+  if (bulbHist.length >= 2) {
+    const a = bulbHist[bulbHist.length - 2], b = bulbHist[bulbHist.length - 1];
+    // 3.2 秒内点了两颗不同的灯珠、而且落在同一圈灯带上 → 变音阶
+    if (a.i !== b.i && now - a.t < 3.2 && bulbTurnOf(a.i) === bulbTurnOf(b.i)) {
+      enterScale([a.i, b.i].sort((x, y) => x - y));
+      return;
+    }
   }
   repaintBulb(i);
   sfxBulb();
@@ -61021,7 +61030,7 @@ function onTap(cx, cy) {
 }
 mark('eggs');
 if (location.search.indexOf('dbg=1') >= 0) {
-  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale };
+  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
   window.__dbg.state = () => ({
     powered, powerLevel: +powerLevel.toFixed(3), starCold: +starCold.toFixed(3),
     pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,

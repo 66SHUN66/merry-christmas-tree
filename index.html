@@ -59681,7 +59681,7 @@ smGroup.add(snowText);
 
 /* 再叠一层加法发光，雪字才“亮”得出来 */
 const textGlow = new THREE.Points(smGeo, new THREE.PointsMaterial({
-  size: 0.15, map: DOT, color: 0x9ecfff, transparent: true, opacity: 0,
+  size: 0.115, map: DOT, color: 0x9ecfff, transparent: true, opacity: 0,
   depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false, fog: false
 }));
 textGlow.frustumCulled = false;
@@ -60340,8 +60340,8 @@ renderer.setAnimationLoop(() => {
   if (progress > 0.002 && disperse < 0.995) {
     snowText.visible = true;
     textGlow.visible = true;
-    smMat.opacity = smoothstep(0.0, 0.28, progress) * 0.96 * (1 - smoothstep(0.02, 0.55, disperse));
-    textGlow.material.opacity = smoothstep(0.1, 0.6, progress) * 0.3 * (1 - smoothstep(0.0, 0.3, disperse));
+    smMat.opacity = smoothstep(0.0, 0.28, progress) * 0.84 * (1 - smoothstep(0.02, 0.55, disperse));
+    textGlow.material.opacity = smoothstep(0.1, 0.6, progress) * 0.15 * (1 - smoothstep(0.0, 0.3, disperse));
     const arr = smPosAttr.array;
     const loose = disperse > 0.002;
     for (let i = 0; i < TEXT_N; i++) {

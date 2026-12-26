@@ -59308,9 +59308,9 @@ function flakeAtlas() {
     const t = tile0.getContext('2d');
     // 焦外光盘的形状：中间略平、靠边稍亮、边缘一圈化开 —— 真实雪花贴镜头就是这种“散景盘”
     let gr = t.createRadialGradient(C, C, 0, C, C, R * 1.16);
-    gr.addColorStop(0.00, 'rgba(250,253,255,0.31)');
-    gr.addColorStop(0.50, 'rgba(244,250,255,0.35)');
-    gr.addColorStop(0.82, 'rgba(236,246,255,0.35)');
+    gr.addColorStop(0.00, 'rgba(250,253,255,0.42)');
+    gr.addColorStop(0.50, 'rgba(244,250,255,0.50)');
+    gr.addColorStop(0.82, 'rgba(236,246,255,0.46)');
     gr.addColorStop(0.93, 'rgba(222,236,255,0.17)');
     gr.addColorStop(1.00, 'rgba(214,231,255,0)');
     t.fillStyle = gr;
@@ -59411,7 +59411,7 @@ function spawnFlake(i) {
   flakePos[i * 3 + 1] = py;
   flakePos[i * 3 + 2] = pz;
   flakeData[i * 4 + 0] = lens
-    ? 0.105 + Math.random() * 0.05
+    ? 0.10 + Math.random() * 0.045
     : 0.09 + Math.random() * 0.05 + (Math.random() < 0.08 ? 0.04 : 0);
   flakeData[i * 4 + 1] = Math.random();
   flakeData[i * 4 + 2] = lens ? 0.72 + Math.random() * 0.20 : 0.5 + Math.random() * 0.4;
@@ -59444,7 +59444,7 @@ const flakeMat = new THREE.ShaderMaterial({
     uOpacity: { value: 1 },
     uNear: { value: 2.2 },     // 这段距离内完全是“写实雪花”
     uSpan: { value: 5.6 },     // 再往后用这么长一段距离过渡到白点
-    uStreak: { value: 1.15 }
+    uStreak: { value: 0.28 }
   },
   vertexShader: [
     'attribute vec3 iPos;',

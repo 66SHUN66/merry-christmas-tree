@@ -93,6 +93,11 @@
     background:rgba(255,255,255,.15);
     box-shadow:0 1px 0 rgba(255,255,255,.14) inset, 0 4px 14px -8px rgba(255,255,255,.5);
   }
+  /* 长按“音效”准备开麦克风时的按压反馈 */
+  .panel button.press{
+    color:#fff8ea;background:rgba(255,214,140,.22);
+    box-shadow:0 0 0 1px rgba(255,214,140,.5) inset, 0 0 18px -4px rgba(255,206,120,.55);
+  }
 
   /* ===== 右侧拉杆：拉下去，雪聚成 shuan；松手弹簧回弹 ===== */
   .lever{
@@ -57464,6 +57469,7 @@ function resetView() {
   controls.target.set(0, 6.2, 0);
   controls.update();
   try { clearSnowmen(); } catch (err) {}                   // 复位顺手把雪人收了（首帧前还没有雪人）
+  try { resetEggs(); } catch (err) {}                      // 脚印、掉在雪里的球、星轨也一起收
 }
 resetView();
 
@@ -60305,7 +60311,7 @@ const btnSnow = document.getElementById('btnSnow');
 const btnTwinkle = document.getElementById('btnTwinkle');
 const btnSound = document.getElementById('btnSound');
 
-btnSound.addEventListener('click', () => {
+function toggleSound() {
   audioOn = !audioOn;
   btnSound.classList.toggle('on', audioOn);
   if (audioOn) {
@@ -60314,6 +60320,30 @@ btnSound.addEventListener('click', () => {
   } else if (sfxBus && actx) {
     sfxBus.gain.setTargetAtTime(0.0001, actx.currentTime, 0.02);
   }
+}
+// 短按＝开关音效；长按 0.62 秒＝开麦克风吹气（松手不触发开关，免得吹完顺手把声音关了）
+let soundHoldTO = 0;
+let soundHoldFired = false;
+btnSound.addEventListener('pointerdown', () => {
+  soundHoldFired = false;
+  clearTimeout(soundHoldTO);
+  soundHoldTO = setTimeout(() => {
+    soundHoldTO = 0;
+    soundHoldFired = true;
+    btnSound.classList.add('press');
+    startBlow();
+  }, 620);
+});
+const soundRelease = () => {
+  if (soundHoldTO) { clearTimeout(soundHoldTO); soundHoldTO = 0; }
+  btnSound.classList.remove('press');
+};
+btnSound.addEventListener('pointerup', soundRelease);
+btnSound.addEventListener('pointercancel', soundRelease);
+btnSound.addEventListener('pointerleave', soundRelease);
+btnSound.addEventListener('click', (e) => {
+  if (soundHoldFired) { soundHoldFired = false; e.stopPropagation(); return; }
+  toggleSound();
 });
 
 btnRotate.addEventListener('click', () => {
@@ -60504,6 +60534,7 @@ function hitTest(cx, cy) {
   }
   for (let i = 0; i < ORN_N; i++) {
     const o = ornData[i];
+    if (o.hidden) continue;            // 已经掉下去的球，原地不该再有判定
     const d = toPx(o.x, o.y, o.z);
     const th = Math.max(10, pxR(o.x, o.y, o.z, o.size) * 1.15);
     if (d < th) {
@@ -60621,17 +60652,25 @@ function applyHit(hit) {
 }
 
 let downX = 0, downY = 0, downT = 0, downOn = false;
+let ctrDown = 0, ctrUp = 0, ctrCancel = 0;
 canvas.addEventListener('pointerdown', (e) => {
+  ctrDown++;
   downX = e.clientX; downY = e.clientY; downT = performance.now(); downOn = true;
 });
+const upLog = [];
 canvas.addEventListener('pointerup', (e) => {
-  if (!downOn) return;
+  ctrUp++;
+  const dInfo = { on: downOn, dx: Math.round(e.clientX - downX), dy: Math.round(e.clientY - downY), dt: Math.round(performance.now() - downT) };
+  if (!downOn) { dInfo.why = 'notdown'; upLog.push(dInfo); if (upLog.length > 30) upLog.shift(); return; }
   downOn = false;
-  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 9) return;
-  if (performance.now() - downT > 800) return;
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) > 9) { dInfo.why = 'move'; upLog.push(dInfo); if (upLog.length > 30) upLog.shift(); return; }
+  if (performance.now() - downT > 800) { dInfo.why = 'slow'; upLog.push(dInfo); if (upLog.length > 30) upLog.shift(); return; }
+  dInfo.why = 'tap';
+  upLog.push(dInfo);
+  if (upLog.length > 30) upLog.shift();
   onTap(e.clientX, e.clientY);
 });
-canvas.addEventListener('pointercancel', () => { downOn = false; });
+canvas.addEventListener('pointercancel', () => { ctrCancel++; downOn = false; });
 
 let hoverT = 0;
 canvas.addEventListener('pointermove', (e) => {
@@ -60721,29 +60760,25 @@ const starTaps = [];
 function tapStar() {
   const now = nowSec();
   starTaps.push(now);
-  while (starTaps.length && now - starTaps[0] > 1.35) starTaps.shift();
+  while (starTaps.length && now - starTaps[0] > 1.6) starTaps.shift();
   starPulse = 1;
-  if (starTaps.length >= 5) {
+  const n = starTaps.length;
+  if (starTapTO) { clearTimeout(starTapTO); starTapTO = 0; }
+  if (n >= 5) {                       // 连点五下：立刻雪崩
     starTaps.length = 0;
-    if (starTapTO) { clearTimeout(starTapTO); starTapTO = 0; }
     avalanche();
     return;
   }
-  if (starTaps.length >= 3) {
-    // 已经在攒连点了，这一下什么都不做，免得半路又通电又聚字
-    if (starTapTO) { clearTimeout(starTapTO); starTapTO = 0; }
-    return;
-  }
-  if (starTapTO) {
-    clearTimeout(starTapTO);
-    starTapTO = 0;
-    toggleText();               // 双击 → 雪花聚字
-    return;
-  }
+  // 每一击都重新计时：指头停 260ms 后再判定这一串是“单击”还是“双击”
   starTapTO = setTimeout(() => {
     starTapTO = 0;
-    powerOn(powered);           // 单击 → 灯串亮起
-  }, 210);
+    const c = starTaps.length;
+    starTaps.length = 0;
+    if (c >= 5) { avalanche(); return; }
+    if (c === 2) { toggleText(); return; }
+    if (c >= 3) { toast('再快点连点五下 · 把整树的雪摇下来', 2400, true); return; }
+    powerOn(powered);
+  }, 260);
 }
 
 /* ---------- ② 会弹的灯珠：连点同一条灯带上的 2 颗 → 变音阶，点哪颗响哪颗 ---------- */
@@ -61668,8 +61703,11 @@ function tapOrn(i) {
 }
 
 /* 一处点下去，先看打到什么；什么也没打到就是夜空 */
+const tapLog = [];
 function onTap(cx, cy) {
   const hit = hitTest(cx, cy);
+  tapLog.push((hit ? hit.type : 'sky') + '@' + Math.round(cx) + ',' + Math.round(cy));
+  if (tapLog.length > 60) tapLog.shift();
   if (!hit) {
     if (globeOrn >= 0) closeGlobe();
     skyTap();
@@ -61728,6 +61766,10 @@ function groundPointAt(cx, cy) {
   eggRay.setFromCamera(eggNdc, camera);
   const hits = eggRay.intersectObject(ground, false);
   if (!hits.length) return null;
+  // 被树冠挡住的雪面不算雪面：否则在半腰的树身上拖一下就会在树后面留脚印，
+  // 镜头旋转也会被雪地拖动接管掉
+  const blk = eggRay.intersectObject(leafProxy, false);
+  if (blk.length && blk[0].distance < hits[0].distance) return null;
   const p = hits[0].point;
   const r = Math.hypot(p.x, p.z);
   if (r < SNOW_IN || r > SNOW_OUT) return null;
@@ -62189,15 +62231,15 @@ function dateInfo() {
 const countEl = document.createElement('p');
 countEl.className = 'sub';
 countEl.id = 'subCount';
-countEl.style.cssText = 'margin-top:7px;font-size:11px;letter-spacing:.32em;color:rgba(233,238,248,.28);font-weight:300;';
+countEl.style.cssText = 'margin-top:8px;font-size:11.5px;letter-spacing:.14em;color:rgba(233,238,248,.34);font-weight:300;';
 {
   const header = document.querySelector('header') || document.querySelector('.header');
   if (header) header.appendChild(countEl);
 }
 function paintCountdown() {
   const s = dateInfo();
-  if (s.sameDay) countEl.textContent = '就 是 今 天';
-  else countEl.textContent = '距 ' + (s.nextYear ? '下 个 ' : '') + '圣 诞 还 有 ' + s.days + ' 天';
+  if (s.sameDay) countEl.textContent = '就是今天';
+  else countEl.textContent = '距离' + (s.nextYear ? '下一次' : '') + '圣诞还有 ' + s.days + ' 天';
 }
 paintCountdown();
 setInterval(paintCountdown, 60000);
@@ -62588,10 +62630,11 @@ function ensureTitleSpans() {
     sp.style.display = 'inline-block';
     sp.style.position = 'relative';
     sp.style.transformOrigin = '50% 70%';
+    sp.style.pointerEvents = 'auto';
     sp.style.transition = 'transform .95s cubic-bezier(.3,.72,.2,1), opacity .85s ease';
     titleEl.appendChild(sp);
   }
-  titleEl.style.pointerEvents = 'auto';
+  titleEl.style.pointerEvents = 'none';   // 只有字母接事件，标题两边的夜空还能点流星
   titleSplit = true;
 }
 function lettersAway() {
@@ -62685,9 +62728,11 @@ let windNode = null;
 let windGain = null;
 let blowLevel = 0;
 function startBlow() {
-  if (blowOn) return;
+  if (blowOn) { stopBlow(); return; }               // 再长按一次 = 关掉
   const md = navigator.mediaDevices;
   if (!md || !md.getUserMedia) { toast('这台设备不支持麦克风', 2600); return; }
+  if (!audioOn) { audioOn = true; btnSound.classList.add('on'); }   // 吹气要出声，先把音效打开
+  toast('正在请求麦克风…', 1600);
   md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
     .then((st) => {
       const ctx = audioReady();
@@ -62723,14 +62768,21 @@ function startBlow() {
 function stopBlow() {
   if (!blowOn) return;
   blowOn = false;
-  try { if (windGain) windGain.gain.value = 0.0001; } catch (err) {}
-  try { if (windNode) windNode.stop(); } catch (err) {}
+  try {
+    if (windGain) {
+      windGain.gain.value = 0.0001;
+      windGain.disconnect();
+    }
+  } catch (err) {}
+  try { if (windNode) { windNode.stop(); windNode.disconnect(); } } catch (err) {}
   windNode = null;
+  windGain = null;
   if (blowStream) {
     blowStream.getTracks().forEach((t) => t.stop());
     blowStream = null;
   }
   blowAnalyser = null;
+  blowData = null;
   blowLevel = 0;
   toast('吹气已关', 1600);
 }
@@ -62744,7 +62796,7 @@ function updateBlow(dt, t) {
   blowLevel += (target - blowLevel) * Math.min(1, dt * 9);
   if (windGain) {
     const g = 0.0001 + blowLevel * 0.14;
-    try { windGain.gain.setTargetAtTime(g, audioReady().currentTime, 0.08); } catch (err) {}
+    try { windGain.gain.setTargetAtTime(g, windGain.context.currentTime, 0.08); } catch (err) {}
   }
   applyWind(blowLevel, dt, t);
 }
@@ -62753,7 +62805,11 @@ function applyWind(k, dt, t) {
   // 雪整体被吹向一侧：直接推飘雪的点
   const arr = snowPosAttr.array;
   const push = k * 9 * dt;
-  for (let i = 0; i < SNOW; i++) arr[i * 3] += push;
+  for (let i = 0; i < SNOW; i++) {
+    let x = arr[i * 3] + push;
+    if (x > 26) x -= 52; else if (x < -26) x += 52;   // 吹出边界就从另一边飘回来
+    arr[i * 3] = x;
+  }
   snowPosAttr.needsUpdate = true;
   // 树冠跟着晃
   if (Math.random() < k * 0.35) {
@@ -62785,6 +62841,36 @@ function eggHitTest(cx, cy) {
 function tapBell() {
   swingBell(1.0);
   playJingleBells();
+}
+
+/* ---------- 复位时把地上这些东西一起收掉 ---------- */
+function clearFeet() {
+  for (let i = 0; i < FOOT_N; i++) {
+    if (!footState[i]) continue;
+    footState[i] = null;
+    footDummy.position.set(0, -6, 0);
+    footDummy.scale.setScalar(0.0001);
+    footDummy.updateMatrix();
+    feet.setMatrixAt(i, footDummy.matrix);
+  }
+  feet.instanceMatrix.needsUpdate = true;
+  footCursor = 0;
+  footSide = 1;
+}
+function resetEggs() {
+  clearFeet();
+  if (fallState) {                      // 掉在地上的球先挂回树上，别让树上永远缺一颗
+    const i = fallState.i;
+    fallState = null;
+    if (fallBall) fallBall.visible = false;
+    if (ornData[i]) restoreOrn(i);
+  }
+  if (trailT >= 0) {
+    trailT = -1;
+    for (let k = 0; k < trailRings.length; k++) trailRings[k].ln.visible = false;
+  }
+  if (globeOrn >= 0) closeGlobe();
+  blowLevel = 0;
 }
 
 /* ---------- 每帧推进 ---------- */
@@ -62841,6 +62927,24 @@ if (window.__dbg) {
       bellAt: () => { const s = eggToScreen(bellPosW); return s ? [Math.round(s.x), Math.round(s.y)] : null; },
       trailAt: (k) => { trailT = Math.max(0.001, k * TRAIL_DUR); for (let j = 0; j < trailRings.length; j++) trailRings[j].ln.visible = true; updateTrails(0.0001); return [trailT, trailRings[0].ln.visible]; },
       show: (text, gold) => { textGold = !!gold; sampleText(text || 'shun'); layoutText(); progress = 1; progressTarget = 1; disperse = 0; phase = 'hold'; phaseT = 0; return textNow; },
+      ornAt: (i) => { const o = ornData[i]; const sp = eggToScreen(new THREE.Vector3(o.x, o.y, o.z)); return sp ? [Math.round(sp.x), Math.round(sp.y)] : null; },
+      groundAt: (x, z) => { const sp = eggToScreen(new THREE.Vector3(x, 0, z)); return sp ? [Math.round(sp.x), Math.round(sp.y)] : null; },
+      starAt: () => { const sp = eggToScreen(new THREE.Vector3(0, BASE + H + 0.28, 0)); return sp ? [Math.round(sp.x), Math.round(sp.y)] : null; },
+      feetN: () => { let n = 0; for (let i = 0; i < FOOT_N; i++) if (footState[i]) n++; return n; },
+      hiddenN: () => { let n = 0; for (let i = 0; i < ORN_N; i++) if (ornData[i].hidden) n++; return n; },
+      text: () => textNow,
+      trail: () => trailT,
+      snowmenN: () => SNOWMEN.length,
+      titleT: () => titleAwayT,
+      blow: () => ({ on: blowOn, level: +blowLevel.toFixed(3) }),
+      hit: (x, y) => { const h = hitTest(x, y); return h ? (h.type + (h.i != null ? ':' + h.i : '')) : 'null'; },
+      tapLog: () => tapLog.slice(-40),
+      ctr: () => [ctrDown, ctrUp, ctrCancel, tapLog.length, downOn],
+      down: () => ({ x: downX, y: downY, t: +downT.toFixed(0), on: downOn }),
+      tap: (x, y) => { onTap(x, y); return tapLog.slice(-3); },
+      upLog: () => upLog.slice(-8),
+      ornTap: (i) => { tapOrn(i); return [ornChain, ornTapI]; },
+      starTaps: () => starTaps.length,
       manFinal: (x, z) => { buildSnowman(new THREE.Vector3(x == null ? 2.3 : x, 0, z == null ? 4.2 : z)); const m = SNOWMEN[SNOWMEN.length - 1]; if (m) { m.g.scale.setScalar(1); m.done = true; } return SNOWMEN.length; },
     }
   });

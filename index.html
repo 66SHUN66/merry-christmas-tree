@@ -59188,6 +59188,327 @@ function updateGifts(now) {
     }
   }
 }
+
+/* ---------- ⑥ 彩蛋礼盒：一堆礼物里藏一只，点它就放一枚小烟花 ---------- */
+for (const g of gifts) {
+  // 量一下盒盖顶到哪，烟花从盒盖上方起飞
+  const bb = new THREE.Box3().setFromObject(g);
+  g.userData.topY = bb.max.y;
+  g.userData.pal = 0;
+}
+
+const FW_PAL = [
+  [0xfff3cf, 0xffc566, 0xff8a4a],   // 暖金
+  [0xfff2f6, 0xffb2c9, 0xff6f9c],   // 玫红
+  [0xf4fbff, 0xa8d8ff, 0x6aa8ff],   // 冰蓝
+  [0xf7ffe9, 0xc9f191, 0x8ad6a0],   // 薄荷
+  [0xfff8e2, 0xffd98a, 0xc9a6ff]    // 香槟紫
+].map((p) => p.map((h) => new THREE.Color(h)));
+const FW_WHITE = new THREE.Color(0xfffdf5);
+
+const FW_N = 480;
+const fwPos = new Float32Array(FW_N * 3);
+const fwCol = new Float32Array(FW_N * 3);
+const fwVel = new Float32Array(FW_N * 3);
+const fwSize = new Float32Array(FW_N);
+const fwBase = new Float32Array(FW_N);
+const fwAlpha = new Float32Array(FW_N);
+const fwLife = new Float32Array(FW_N);
+const fwMax = new Float32Array(FW_N);
+const fwGrav = new Float32Array(FW_N);
+const fwDrag = new Float32Array(FW_N);
+const fwDim = new Float32Array(FW_N);
+let fwHead = 0;
+
+const fwGeo = new THREE.BufferGeometry();
+fwGeo.setAttribute('position', new THREE.BufferAttribute(fwPos, 3));
+fwGeo.setAttribute('aColor', new THREE.BufferAttribute(fwCol, 3));
+fwGeo.setAttribute('aSize', new THREE.BufferAttribute(fwSize, 1));
+fwGeo.setAttribute('aAlpha', new THREE.BufferAttribute(fwAlpha, 1));
+const fwMat = new THREE.ShaderMaterial({
+  uniforms: { uPx: { value: window.innerHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) } },
+  vertexShader: [
+    'attribute vec3 aColor;',
+    'attribute float aSize;',
+    'attribute float aAlpha;',
+    'uniform float uPx;',
+    'varying vec3 vCol;',
+    'varying float vA;',
+    'void main() {',
+    '  vec4 mv = modelViewMatrix * vec4( position, 1.0 );',
+    '  float dist = max( 0.2, -mv.z );',
+    '  gl_Position = projectionMatrix * mv;',
+    '  gl_PointSize = clamp( aSize * uPx / dist, 1.0, 40.0 );',
+    '  vCol = aColor;',
+    '  vA = aAlpha;',
+    '}'
+  ].join('\n'),
+  fragmentShader: [
+    'varying vec3 vCol;',
+    'varying float vA;',
+    'void main() {',
+    '  float d = length( gl_PointCoord - 0.5 ) * 2.0;',
+    '  if ( d > 1.0 ) discard;',
+    '  float core = pow( 1.0 - d, 2.4 );',        // 火星主体：软芯
+    '  float hot = pow( max( 0.0, 1.0 - d * 2.6 ), 3.0 );',  // 芯里那点白热
+    '  gl_FragColor = vec4( vCol + hot * 0.55, ( core * 0.88 + hot * 0.45 ) * vA );',
+    '}'
+  ].join('\n'),
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: true
+});
+const fwPts = new THREE.Points(fwGeo, fwMat);
+fwPts.frustumCulled = false;
+scene.add(fwPts);
+
+function fwEmit(px, py, pz, vx, vy, vz, col, size, life, grav, drag, dim) {
+  const i = fwHead; fwHead = (fwHead + 1) % FW_N;
+  const i3 = i * 3;
+  fwPos[i3] = px; fwPos[i3 + 1] = py; fwPos[i3 + 2] = pz;
+  fwVel[i3] = vx; fwVel[i3 + 1] = vy; fwVel[i3 + 2] = vz;
+  fwCol[i3] = col.r; fwCol[i3 + 1] = col.g; fwCol[i3 + 2] = col.b;
+  fwBase[i] = fwSize[i] = size;
+  fwLife[i] = fwMax[i] = life;
+  fwGrav[i] = grav;
+  fwDrag[i] = drag;
+  fwDim[i] = dim == null ? 1 : dim;
+  fwAlpha[i] = fwDim[i];
+}
+
+/* 升空的火箭：一个亮点带一串火星，飞到高点炸开 */
+const rockets = [];
+for (let i = 0; i < 3; i++) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture('rgba(255,226,168,ALPHA)'), transparent: true, opacity: 0.9,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }));
+  spr.scale.setScalar(0.4);
+  spr.visible = false;
+  spr.frustumCulled = false;
+  scene.add(spr);
+  rockets.push({ alive: false, spr, p: new THREE.Vector3(), v: new THREE.Vector3(), t: 0, max: 0.5, pal: FW_PAL[0] });
+}
+
+/* 爆点的白光：一瞬撑开又收掉 */
+const fwFlashes = [];
+for (let i = 0; i < 3; i++) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTexture('rgba(255,240,214,ALPHA)'), transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }));
+  spr.visible = false;
+  spr.frustumCulled = false;
+  scene.add(spr);
+  fwFlashes.push({ active: false, spr, t: 0, max: 0.3, size: 1.6 });
+}
+function fwFlash(p, col) {
+  const f = fwFlashes.find((x) => !x.active) || fwFlashes[0];
+  f.active = true;
+  f.t = 0;
+  f.max = 0.3;
+  f.size = 2.0 + Math.random() * 0.6;
+  f.spr.position.copy(p);
+  f.spr.material.color.copy(col).lerp(FW_WHITE, 0.5);
+  f.spr.visible = true;
+}
+
+function fwBurst(p, pal) {
+  const n = isSmall ? 74 : 112;
+  const hot = pal[0], mid = pal[1], out = pal[2];
+  for (let k = 0; k < n; k++) {
+    // 球面均布，再整体往上偏一点：烟花是先往上摊开的
+    const u = Math.random() * 2 - 1;
+    const a = Math.random() * Math.PI * 2;
+    const s = Math.sqrt(Math.max(0, 1 - u * u));
+    let dx = s * Math.cos(a), dy = u * 0.86 + 0.16, dz = s * Math.sin(a);
+    const len = Math.hypot(dx, dy, dz) || 1;
+    dx /= len; dy /= len; dz /= len;
+    const sp = 4.7 + Math.random() * 3.8;
+    // 按赤纬分三层色：芯亮、中段主色、外圈偏冷
+    const band = u > 0.32 ? hot : (u > -0.3 ? mid : out);
+    const sz = 0.2 + Math.random() * 0.1;
+    const life = 0.85 + Math.random() * 0.7;
+    const grav = 3.8 + Math.random() * 1.1;
+    const drag = 1.25 + Math.random() * 0.45;
+    fwEmit(
+      p.x + dx * 0.05, p.y + dy * 0.05, p.z + dz * 0.05,
+      dx * sp, dy * sp, dz * sp,
+      band, sz, life, grav, drag, 1
+    );
+    // 同向但慢半拍的一截尾：头在前、尾在后，读起来才是一条火线而不是一颗点
+    fwEmit(
+      p.x + dx * 0.1, p.y + dy * 0.1, p.z + dz * 0.1,
+      dx * sp * 0.74, dy * sp * 0.74, dz * sp * 0.74,
+      band, sz * 0.6, life * 0.5, grav * 0.95, drag * 1.35, 0.42
+    );
+  }
+  // 白热核心：炸开那一下要“亮得短”
+  for (let k = 0; k < 10; k++) {
+    fwEmit(
+      p.x, p.y, p.z,
+      (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8 + 1.2, (Math.random() - 0.5) * 8,
+      FW_WHITE, 0.26 + Math.random() * 0.09, 0.2 + Math.random() * 0.1, 2.4, 2.4, 1
+    );
+  }
+  // 里圈补一层紧凑的小火星：壳上有点、芯里也有点，才不像一圈稀拉拉的星点
+  for (let k = 0; k < 20; k++) {
+    const u = Math.random() * 2 - 1;
+    const a = Math.random() * Math.PI * 2;
+    const s = Math.sqrt(Math.max(0, 1 - u * u));
+    const sp = 1.4 + Math.random() * 1.6;
+    fwEmit(
+      p.x, p.y, p.z,
+      s * Math.cos(a) * sp, u * sp + 0.8, s * Math.sin(a) * sp,
+      hot, 0.12 + Math.random() * 0.06, 0.34 + Math.random() * 0.3, 2.6, 1.8, 0.85
+    );
+  }
+  // 垂柳：慢慢往下垂的几粒，落得比主爆久
+  for (let k = 0; k < 14; k++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 2.2 + Math.random() * 2.6;
+    fwEmit(
+      p.x, p.y, p.z,
+      Math.cos(a) * sp, 1.4 + Math.random() * 2.4, Math.sin(a) * sp,
+      out, 0.14 + Math.random() * 0.05,
+      1.5 + Math.random() * 0.8, 6.4, 0.75, 0.9
+    );
+  }
+  fwFlash(p, mid);
+}
+
+/* 藏着烟花的那只礼物：盒盖上方悬三粒火星，不多不少，够你发现 */
+const luckyFx = new THREE.Group();
+const luckyDots = [];
+for (let i = 0; i < 3; i++) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: DOT_HARD, color: 0xffd79a, transparent: true, opacity: 0.4,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }));
+  spr.scale.setScalar(0.15);
+  luckyFx.add(spr);
+  luckyDots.push({
+    spr,
+    ph: Math.random() * Math.PI * 2,
+    r: 0.17 + Math.random() * 0.13,
+    y: 0.02 + Math.random() * 0.16,
+    sp: 0.45 + Math.random() * 0.5
+  });
+}
+luckyFx.visible = false;
+scene.add(luckyFx);
+
+let luckyIdx = -1;
+let luckyWait = -1;
+const luckyTmp = new THREE.Vector3();
+
+function rollLuckyGift() {
+  if (!gifts.length) return;
+  let i = Math.floor(Math.random() * gifts.length);
+  if (gifts.length > 2 && i === luckyIdx) i = (i + 1 + Math.floor(Math.random() * (gifts.length - 1))) % gifts.length;
+  luckyIdx = i;
+  gifts[i].userData.pal = Math.floor(Math.random() * FW_PAL.length);
+  gifts[i].getWorldPosition(luckyTmp);
+  luckyFx.position.set(luckyTmp.x, luckyTmp.y + (gifts[i].userData.topY || 0.9) + 0.34, luckyTmp.z);
+  luckyFx.visible = true;
+}
+rollLuckyGift();
+
+function launchFirework(g) {
+  const r = rockets.find((x) => !x.alive) || rockets[0];
+  g.getWorldPosition(r.p);
+  r.p.y += (g.userData.topY || 0.9);
+  r.v.set((Math.random() - 0.5) * 0.6, 8.2, (Math.random() - 0.5) * 0.6);
+  r.t = 0;
+  r.max = 0.45 + Math.random() * 0.1;
+  r.pal = FW_PAL[g.userData.pal || 0] || FW_PAL[0];
+  r.alive = true;
+  r.spr.position.copy(r.p);
+  r.spr.visible = true;
+  g.userData.shakeT = nowSec();     // 盒子先抖一下，像被掀了盖
+  sfxFirework();
+}
+
+function updateFireworks(dt, t) {
+  if (luckyFx.visible) {
+    for (const d of luckyDots) {
+      const a = t * d.sp * 1.15 + d.ph;
+      d.spr.position.set(Math.cos(a) * d.r, d.y + Math.sin(t * 1.7 + d.ph) * 0.035, Math.sin(a) * d.r);
+      d.spr.material.opacity = 0.4 + 0.34 * (0.5 + 0.5 * Math.sin(t * 2.3 + d.ph * 2.0));
+    }
+  }
+  if (luckyWait > 0) {
+    luckyWait -= dt;
+    if (luckyWait <= 0) { luckyWait = -1; rollLuckyGift(); }
+  }
+
+  for (const r of rockets) {
+    if (!r.alive) continue;
+    r.t += dt;
+    r.v.y -= 9.6 * dt;
+    r.p.addScaledVector(r.v, dt);
+    r.spr.position.copy(r.p);
+    r.spr.scale.setScalar(0.46 + 0.06 * Math.sin(t * 46));
+    if (Math.random() < 0.9) {
+      fwEmit(r.p.x, r.p.y - 0.05, r.p.z,
+        (Math.random() - 0.5) * 0.5, -0.45 - Math.random() * 0.6, (Math.random() - 0.5) * 0.5,
+        r.pal[1], 0.10 + Math.random() * 0.04, 0.26 + Math.random() * 0.16,
+        2.4, 1.0);
+    }
+    if (r.t >= r.max) {
+      r.alive = false;
+      r.spr.visible = false;
+      fwBurst(r.p, r.pal);
+    }
+  }
+
+  let dirty = false;
+  for (let i = 0; i < FW_N; i++) {
+    if (fwLife[i] <= 0) continue;
+    dirty = true;
+    fwLife[i] -= dt;
+    if (fwLife[i] <= 0) {
+      fwAlpha[i] = 0;
+      fwSize[i] = 0;
+      continue;
+    }
+    const k = Math.exp(-fwDrag[i] * dt);
+    const i3 = i * 3;
+    fwVel[i3] *= k;
+    fwVel[i3 + 1] = (fwVel[i3 + 1] - fwGrav[i] * dt) * k;
+    fwVel[i3 + 2] *= k;
+    fwPos[i3] += fwVel[i3] * dt;
+    fwPos[i3 + 1] += fwVel[i3 + 1] * dt;
+    fwPos[i3 + 2] += fwVel[i3 + 2] * dt;
+    const f = fwLife[i] / fwMax[i];
+    // 先亮后暗 + 一点点噗噗的闪烁，别是一颗颗匀速变淡的球
+    const tw = 0.76 + 0.24 * Math.sin(fwLife[i] * 72 + i * 1.7);
+    fwAlpha[i] = Math.pow(f, 0.62) * tw * fwDim[i];
+    fwSize[i] = fwBase[i] * (0.34 + 0.66 * f);
+  }
+  if (dirty) {
+    fwGeo.attributes.position.needsUpdate = true;
+    fwGeo.attributes.aColor.needsUpdate = true;
+    fwGeo.attributes.aSize.needsUpdate = true;
+    fwGeo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  for (const f of fwFlashes) {
+    if (!f.active) continue;
+    f.t += dt;
+    const f01 = f.t / f.max;
+    if (f01 >= 1) {
+      f.active = false;
+      f.spr.visible = false;
+      f.spr.material.opacity = 0;
+      continue;
+    }
+    const e = 1 - f01;
+    f.spr.material.opacity = 0.92 * e * e;
+    f.spr.scale.setScalar(f.size * (0.42 + 1.7 * f01));
+  }
+}
 mark('star');
 /* ===================== 飘雪 ===================== */
 const SNOW = isSmall ? 1200 : 2600;
@@ -59858,6 +60179,20 @@ function sfxGift() {
   noiseHit(0.24, { type: 'lowpass', from: 1000, to: 280, q: 0.8, gain: 0.1 });
 }
 
+/* 彩蛋礼盒的烟花：一声升空的咻，到高点炸开，再噼里啪啦几粒火星 */
+function sfxFirework() {
+  beep(118, 0.26, { gain: 0.13, to: 58, attack: 0.006 });        // 掀盖的扑通
+  noiseHit(0.2, { type: 'lowpass', from: 1200, to: 320, q: 0.8, gain: 0.07 });
+  beep(420, 0.42, { gain: 0.032, to: 1580, attack: 0.05, delay: 0.05 });   // 升空
+  beep(92, 0.5, { gain: 0.13, to: 42, attack: 0.005, delay: 0.44 });       // 爆开的闷响
+  noiseHit(0.44, { from: 5400, to: 780, q: 0.55, gain: 0.115, attack: 0.004, delay: 0.44 });
+  for (let i = 0; i < 6; i++) {                                            // 火星噼啪
+    beep(2200 + Math.random() * 2600, 0.13, {
+      type: 'triangle', gain: 0.022, delay: 0.5 + Math.random() * 0.5
+    });
+  }
+}
+
 /* 五角星：一串上行铃音 + 细碎星尘 */
 function sfxStar() {
   [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => {
@@ -60241,8 +60576,16 @@ function applyHit(hit) {
   } else if (hit.type === 'leaf') {
     rustleLeaves(hit.p);
   } else if (hit.type === 'gift') {
-    hit.g.userData.shakeT = nowSec();
-    sfxGift();
+    if (luckyIdx >= 0 && gifts[luckyIdx] === hit.g) {
+      // 就是这只藏了烟花：放一枚，然后过一会儿换一只
+      launchFirework(hit.g);
+      luckyFx.visible = false;
+      luckyIdx = -1;
+      luckyWait = 2.4 + Math.random() * 2.2;
+    } else {
+      hit.g.userData.shakeT = nowSec();
+      sfxGift();
+    }
   } else if (hit.type === 'bulb') {
     tapBulb(hit.i);
   } else if (hit.type === 'orn') {
@@ -61179,7 +61522,7 @@ function onTap(cx, cy) {
 }
 mark('eggs');
 if (location.search.indexOf('dbg=1') >= 0) {
-  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, star: tapStar, hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
+  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, star: tapStar, fw: () => launchFirework(gifts[luckyIdx >= 0 ? luckyIdx : 0]), fwAt: (i) => launchFirework(gifts[i]), lx: () => luckyFx, lucky: () => ({ idx: luckyIdx, wait: +luckyWait.toFixed(2), n: gifts.length }), fws: () => { let n = 0; for (let i = 0; i < FW_N; i++) if (fwLife[i] > 0) n++; return { n, head: fwHead, flying: rockets.filter((r) => r.alive).length }; }, stepFw: (n, t0) => { for (let k = 0; k < (n || 1); k++) updateFireworks(1 / 60, (t0 || 0) + k / 60); return fwHead; }, gw: () => gifts.map((g) => { const v = g.getWorldPosition(new THREE.Vector3()).project(camera); return [Math.round((v.x * 0.5 + 0.5) * innerWidth), Math.round((-v.y * 0.5 + 0.5) * innerHeight)]; }), hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
   window.__dbg.state = () => ({
     powered, powerLevel: +powerLevel.toFixed(3), starCold: +starCold.toFixed(3),
     pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,
@@ -61315,6 +61658,7 @@ renderer.setAnimationLoop(() => {
   /* 被点过的彩球在荡、被点过的礼物在摇 */
   updateOrnaments(nowS);
   updateGifts(nowS);
+  updateFireworks(dt, t);
 
   /* 彩蛋：流星、抖下来的雪、玻璃球里的雪、音阶闲置退出 */
   updateMeteors(dt);
@@ -61475,6 +61819,7 @@ function resize() {
   composer.setSize(w, h);
   bloom.setSize(w, h);
   if (flakeMat) flakeMat.uniforms.uPx.value = h / (2 * Math.tan(camera.fov * Math.PI / 360));
+  if (fwMat) fwMat.uniforms.uPx.value = h / (2 * Math.tan(camera.fov * Math.PI / 360));
   placeGlobe();
 }
 resize();

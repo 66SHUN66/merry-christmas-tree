@@ -59224,7 +59224,7 @@ scene.add(snowField);
    顶点着色器按「离镜头多远」算出 0~3 的连续档位，片段着色器取相邻两格混一下，
    于是近处的花能看清瓣、远处的就自然化成一个白点。 */
 function flakeAtlas() {
-  const S = 256, N = 4;
+  const S = 512, N = 8;                 // 两种晶体 × 四级虚化，近景不会一片片长得一样
   const c = document.createElement('canvas');
   c.width = S * N; c.height = S;
   const g = c.getContext('2d');
@@ -59236,48 +59236,8 @@ function flakeAtlas() {
     return t.filter === 'blur(2px)';
   })();
 
-  // 一、先画一朵“真的”六瓣雪花
-  const base = document.createElement('canvas');
-  base.width = base.height = S;
-  const b = base.getContext('2d');
   const C = S / 2, R = S * 0.40;
-  b.translate(C, C);
-  b.lineCap = 'round';
-  b.lineJoin = 'round';
-  b.strokeStyle = 'rgba(255,255,255,0.94)';
-  for (let k = 0; k < 6; k++) {
-    b.save();
-    b.rotate(k * Math.PI / 3 + 0.04);
-    b.beginPath(); b.lineWidth = S * 0.0195;      // 主臂：靠近中心的一段更粗
-    b.moveTo(R * 0.10, 0); b.lineTo(R * 0.60, 0); b.stroke();
-    b.beginPath(); b.lineWidth = S * 0.0125;      // 外段渐细
-    b.moveTo(R * 0.60, 0); b.lineTo(R * 0.99, 0); b.stroke();
-    // 侧枝：越靠外越短，角度略收
-    const br = [[0.34, 0.30, 1.02], [0.52, 0.255, 0.96], [0.72, 0.19, 0.9], [0.88, 0.115, 0.82]];
-    for (let j = 0; j < br.length; j++) {
-      const fr = br[j][0], len = br[j][1], ang = br[j][2];
-      for (let s = -1; s <= 1; s += 2) {
-        b.beginPath();
-        b.lineWidth = S * 0.0095 * (1.15 - fr * 0.55);
-        b.moveTo(R * fr, 0);
-        b.lineTo(R * (fr + Math.cos(ang) * len), R * s * Math.sin(ang) * len);
-        b.stroke();
-      }
-    }
-    b.restore();
-  }
-  // 中心六角小板
-  b.beginPath();
-  for (let k = 0; k < 6; k++) {
-    const a = k * Math.PI / 3 + Math.PI / 6;
-    const rr = R * 0.145;
-    const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
-    if (k === 0) b.moveTo(px, py); else b.lineTo(px, py);
-  }
-  b.closePath();
-  b.fillStyle = 'rgba(255,255,255,0.55)';
-  b.fill();
-  b.setTransform(1, 0, 0, 1, 0, 0);
+  const A60 = Math.PI / 3;                 // 侧枝与主臂的夹角：真雪花基本锁在 60°
 
   // 糊一遍（有 filter 就用真高斯，没有就降采样再放大凑）
   const blurTo = (src, px, out) => {
@@ -59300,41 +59260,77 @@ function flakeAtlas() {
     return out;
   };
 
-  // 二、第 0 格：近景雪花 = 半透光盘 + 柔化的花瓣 + 很淡的冰边
-  // 真雪花贴到镜头上是虚的、几乎透明的，瓣只是隐约能看见，所以这里刻意压低对比
-  const tile0 = document.createElement('canvas');
-  tile0.width = tile0.height = S;
-  {
-    const t = tile0.getContext('2d');
-    // 焦外光盘的形状：中间略平、靠边稍亮、边缘一圈化开 —— 真实雪花贴镜头就是这种“散景盘”
-    let gr = t.createRadialGradient(C, C, 0, C, C, R * 1.16);
-    gr.addColorStop(0.00, 'rgba(250,253,255,0.42)');
-    gr.addColorStop(0.50, 'rgba(244,250,255,0.50)');
-    gr.addColorStop(0.82, 'rgba(236,246,255,0.46)');
-    gr.addColorStop(0.93, 'rgba(222,236,255,0.17)');
-    gr.addColorStop(1.00, 'rgba(214,231,255,0)');
-    t.fillStyle = gr;
-    t.fillRect(0, 0, S, S);
+  // 一、画一朵“真的”六瓣雪花：主臂 + 四到五对侧枝 + 二级侧枝 + 臂尖小板
+  //    真雪花的结构感全在二级枝和“每段都更细”的锥度上，只画六根光棒就会像贴纸。
+  const drawCrystal = (seedVal, style) => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const b = cv.getContext('2d');
+    b.translate(C, C);
+    b.lineCap = 'round';
+    b.lineJoin = 'round';
+    let seed = seedVal;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+    const seg = (x0, y0, dx, dy, len, w, a) => {
+      b.strokeStyle = 'rgba(255,255,255,' + a + ')';
+      b.lineWidth = w;
+      b.beginPath(); b.moveTo(x0, y0); b.lineTo(x0 + dx * len, y0 + dy * len); b.stroke();
+    };
+    const hexPlate = (cx, cy, rr, rot, fill, stroke) => {
+      b.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a2 = rot + k * Math.PI / 3;
+        const px = cx + Math.cos(a2) * rr, py = cy + Math.sin(a2) * rr;
+        if (k === 0) b.moveTo(px, py); else b.lineTo(px, py);
+      }
+      b.closePath();
+      if (fill) { b.fillStyle = fill; b.fill(); }
+      if (stroke) { b.strokeStyle = stroke; b.lineWidth = S * 0.0065; b.stroke(); }
+    };
+    const brs = style === 0
+      ? [[0.30, 0.285], [0.46, 0.245], [0.62, 0.196], [0.78, 0.145]]
+      : [[0.26, 0.230], [0.41, 0.210], [0.56, 0.180], [0.70, 0.140], [0.84, 0.095]];
+    for (let k = 0; k < 6; k++) {
+      b.save();
+      b.rotate(k * A60 + (rnd() - 0.5) * 0.06);
+      const armR = R * (0.955 + rnd() * 0.045);
+      // 主臂：外描一层“霜的通透”，内里一根亮芯，看着才有厚度
+      seg(R * 0.06, 0, 1, 0, armR * 0.94, S * 0.030, 0.17);
+      seg(R * 0.06, 0, 1, 0, armR * 0.94, S * 0.0145, 0.96);
+      // 侧枝，越靠外越短，角度在 60° 附近轻微散开
+      for (let j = 0; j < brs.length; j++) {
+        const fr = brs[j][0], bl = brs[j][1] * R * (0.9 + rnd() * 0.22);
+        for (let s = -1; s <= 1; s += 2) {
+          const ang = A60 * (0.94 + rnd() * 0.1);
+          const dx = Math.cos(ang), dy = Math.sin(ang) * s;
+          const x0 = R * fr, y0 = 0;
+          const w0 = S * 0.0150 * (1.12 - fr * 0.5);
+          seg(x0, y0, dx, dy, bl, w0 * 1.85, 0.13);
+          seg(x0, y0, dx, dy, bl, w0, 0.92);
+          // 二级侧枝：真雪花的“羽状”就靠这两根小枝
+          for (let q = 0; q < 2; q++) {
+            const tt = q === 0 ? 0.46 : 0.74;
+            const bx = x0 + dx * bl * tt, by = y0 + dy * bl * tt;
+            const tl = bl * (q === 0 ? 0.32 : 0.21);
+            for (let s2 = -1; s2 <= 1; s2 += 2) {
+              const a3 = ang + A60 * s2 * (0.9 + rnd() * 0.16) * (s > 0 ? 1 : -1) * (dy >= 0 ? 1 : -1);
+              seg(bx, by, Math.cos(a3), Math.sin(a3), tl, w0 * 0.60, 0.82);
+            }
+          }
+        }
+      }
+      // 臂尖的小六角板
+      hexPlate(armR * 0.985, 0, R * 0.052, 0.3, 'rgba(255,255,255,0.30)', 'rgba(255,255,255,0.74)');
+      b.restore();
+    }
+    // 中心六角小板
+    hexPlate(0, 0, R * (style === 0 ? 0.150 : 0.190), Math.PI / 6,
+      'rgba(255,255,255,0.34)', 'rgba(255,255,255,0.88)');
+    b.setTransform(1, 0, 0, 1, 0, 0);
+    return cv;
+  };
 
-    t.globalAlpha = 0.40;                       // 花瓣只是隐约能看出，不能抢成"贴纸"
-    t.drawImage(blurTo(base, 3.2), 0, 0);
-    t.globalAlpha = 1;
-
-    gr = t.createRadialGradient(C, C - R * 0.05, 0, C, C - R * 0.05, R * 0.30);
-    gr.addColorStop(0.0, 'rgba(255,255,255,0.25)');
-    gr.addColorStop(1.0, 'rgba(255,255,255,0)');
-    t.fillStyle = gr;
-    t.fillRect(0, 0, S, S);
-
-    // 冰边：贴着瓣尖的一圈极淡亮环，看得出是一片而不是一团
-    t.strokeStyle = 'rgba(236,246,255,0.08)';
-    t.lineWidth = S * 0.012;
-    t.beginPath();
-    t.arc(C, C, R * 1.0, 0, Math.PI * 2);
-    t.stroke();
-  }
-
-  // 一枚干净的白点：后面两格越往外越往它靠，远了就彻底是个点，不许留六边形影子
+  // 一枚干净的白点：后面几格越往外越往它靠，远了就彻底是个点，不许留六边形影子
   const dot = document.createElement('canvas');
   dot.width = dot.height = S;
   {
@@ -59349,37 +59345,64 @@ function flakeAtlas() {
     d2.fill();
   }
 
-  // 三、后面三格：由前一格递推糊开，再按比例向白点收
-  const tiles = [tile0];
-  const steps = [3.0, 6.0, 9.0];
-  const toDot = [0.18, 0.55, 1.0];
-  for (let i = 0; i < 3; i++) {
-    const prev = tiles[i];
-    const next = blurTo(prev, steps[i]);
-    const n = next.getContext('2d');
-    n.globalCompositeOperation = 'lighter';
-    n.globalAlpha = 0.34;          // 糊开会摊薄，先补回一点
-    n.drawImage(prev, 0, 0);
-    n.globalAlpha = 1;
-    n.globalCompositeOperation = 'source-over';
-    if (toDot[i] > 0) {
-      n.globalAlpha = toDot[i];
-      n.drawImage(dot, 0, 0);
-      n.globalAlpha = 1;
+  const steps = [5.5, 13.0, 26.0];
+  const toDot = [0.26, 0.66, 1.0];
+  const tiles = [];
+  for (let v = 0; v < 2; v++) {
+    const base = drawCrystal(20261226 + v * 977, v);
+
+    // 第 0 格：贴镜头那片就是这朵真雪花本身 —— 只留一点点雾，别拿光盘把枝糊掉
+    const tile0 = document.createElement('canvas');
+    tile0.width = tile0.height = S;
+    {
+      const t = tile0.getContext('2d');
+      let gr = t.createRadialGradient(C, C, 0, C, C, R * 1.12);
+      gr.addColorStop(0.00, 'rgba(240,248,255,0.045)');
+      gr.addColorStop(0.72, 'rgba(234,245,255,0.035)');
+      gr.addColorStop(1.00, 'rgba(228,240,255,0)');
+      t.fillStyle = gr;
+      t.fillRect(0, 0, S, S);
+
+      t.drawImage(blurTo(base, 1.1), 0, 0);      // 只去锯齿，枝还是硬的
+
+      gr = t.createRadialGradient(C, C - R * 0.04, 0, C, C - R * 0.04, R * 0.24);
+      gr.addColorStop(0.0, 'rgba(255,255,255,0.22)');
+      gr.addColorStop(1.0, 'rgba(255,255,255,0)');
+      t.fillStyle = gr;
+      t.fillRect(0, 0, S, S);
     }
-    tiles.push(next);
+    tiles.push(tile0);
+
+    // 后面三格：由前一格递推糊开，再按比例向白点收
+    for (let i = 0; i < 3; i++) {
+      const prev = tiles[v * 4 + i];
+      const next = blurTo(prev, steps[i]);
+      const n = next.getContext('2d');
+      n.globalCompositeOperation = 'lighter';
+      n.globalAlpha = 0.34;          // 糊开会摊薄，先补回一点
+      n.drawImage(prev, 0, 0);
+      n.globalAlpha = 1;
+      n.globalCompositeOperation = 'source-over';
+      if (toDot[i] > 0) {
+        n.globalAlpha = toDot[i];
+        n.drawImage(dot, 0, 0);
+        n.globalAlpha = 1;
+      }
+      tiles.push(next);
+    }
   }
 
   for (let i = 0; i < N; i++) g.drawImage(tiles[i], i * S, 0);
 
   const tex = new THREE.CanvasTexture(c);
-  tex.generateMipmaps = false;                 // 四格挨着放，开 mip 会串格
+  tex.generateMipmaps = false;                 // 八格挨着放，开 mip 会串格
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
 }
+
 const FLAKE_ATLAS = flakeAtlas();
 
 const FLAKE_N = isSmall ? 46 : 78;
@@ -59387,6 +59410,7 @@ const LENS_N = isSmall ? 5 : 7;      // 前 7 片专门贴着镜头飞，看得�
 const flakePos = new Float32Array(FLAKE_N * 3);
 const flakeData = new Float32Array(FLAKE_N * 4);   // 尺寸 / 档位抖 / 亮度 / 落速
 const flakeTint = new Float32Array(FLAKE_N);       // 0 冷白 → 1 暖白（树灯附近）
+const flakeSpin = new Float32Array(FLAKE_N * 3);   // cos / sin 自转 + 倾斜压扁，每片朝向都不同
 const flakeLife = new Float32Array(FLAKE_N);
 
 const camF = new THREE.Vector3(), camR = new THREE.Vector3(), camU = new THREE.Vector3();
@@ -59399,7 +59423,7 @@ function spawnFlake(i) {
   camR.crossVectors(camF, camera.up).normalize();
   camU.crossVectors(camR, camF).normalize();
   const lens = i < LENS_N;
-  const d = lens ? (1.4 + Math.random() * 2.0) : (3.5 + Math.pow(Math.random(), 0.65) * 16.0);
+  const d = lens ? (1.2 + Math.random() * 1.7) : (4.6 + Math.pow(Math.random(), 0.65) * 14.5);
   const hh = halfTan * d * 1.03;
   const hw = hh * camera.aspect * 1.03;
   const u = (Math.random() - 0.5) * 2 * hw;
@@ -59411,11 +59435,16 @@ function spawnFlake(i) {
   flakePos[i * 3 + 1] = py;
   flakePos[i * 3 + 2] = pz;
   flakeData[i * 4 + 0] = lens
-    ? 0.10 + Math.random() * 0.045
+    ? 0.13 + Math.random() * 0.055
     : 0.09 + Math.random() * 0.05 + (Math.random() < 0.08 ? 0.04 : 0);
   flakeData[i * 4 + 1] = Math.random();
-  flakeData[i * 4 + 2] = lens ? 0.72 + Math.random() * 0.20 : 0.5 + Math.random() * 0.4;
+  flakeData[i * 4 + 2] = lens ? 0.58 + Math.random() * 0.18 : 0.5 + Math.random() * 0.4;
   flakeData[i * 4 + 3] = lens ? 0.18 + Math.random() * 0.3 : 0.28 + Math.random() * 0.5;
+  // 每片自己转一个角度：真雪花下落时朝向是随机的，六瓣不会都朝着一个方向
+  const ra = Math.random() * Math.PI * 2;
+  flakeSpin[i * 3 + 0] = Math.cos(ra);
+  flakeSpin[i * 3 + 1] = Math.sin(ra);
+  flakeSpin[i * 3 + 2] = lens ? 0.72 + Math.random() * 0.28 : 0.86 + Math.random() * 0.14;
   flakeLife[i] = lens ? 5 + Math.random() * 9 : 4 + Math.random() * 12;
   // 落在树灯那一带、又不是特别高的雪片会被染一点暖光
   const rad = Math.hypot(px, pz);
@@ -59433,42 +59462,54 @@ const flakeGeo = new THREE.InstancedBufferGeometry();
 const flakePosAttr = new THREE.InstancedBufferAttribute(flakePos, 3);
 const flakeDataAttr = new THREE.InstancedBufferAttribute(flakeData, 4);
 const flakeTintAttr = new THREE.InstancedBufferAttribute(flakeTint, 1);
+const flakeSpinAttr = new THREE.InstancedBufferAttribute(flakeSpin, 3);
 flakeGeo.setAttribute('iPos', flakePosAttr);
 flakeGeo.setAttribute('iData', flakeDataAttr);
 flakeGeo.setAttribute('iTint', flakeTintAttr);
+flakeGeo.setAttribute('iSpin', flakeSpinAttr);
 flakeGeo.instanceCount = FLAKE_N;
 
 const flakeMat = new THREE.ShaderMaterial({
   uniforms: {
     uAtlas: { value: FLAKE_ATLAS },
     uOpacity: { value: 1 },
-    uNear: { value: 2.2 },     // 这段距离内完全是“写实雪花”
-    uSpan: { value: 5.6 },     // 再往后用这么长一段距离过渡到白点
-    uStreak: { value: 0.28 }
+    // 用「这片雪花在屏幕上占多少像素」决定画到多细：足够大才看得见枝杈，一小就退成白点
+    uPx: { value: window.innerHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) },
+    uHi: { value: 82 },
+    uLo: { value: 9 },
+    uStreak: { value: 0.10 }
   },
   vertexShader: [
     'attribute vec3 iPos;',
     'attribute vec4 iData;',
+    'attribute vec3 iSpin;',
     'attribute float iTint;',
-    'uniform float uNear;',
-    'uniform float uSpan;',
+    'uniform float uPx;',
+    'uniform float uHi;',
+    'uniform float uLo;',
     'uniform float uStreak;',
     'varying vec2 vUv;',
     'varying float vStage;',
     'varying float vBright;',
     'varying float vTint;',
+    'varying float vVar;',
     'void main() {',
     '  vec4 mv = modelViewMatrix * vec4( iPos, 1.0 );',
     '  float dist = max( 0.08, -mv.z );',
     '  float sz = iData.x;',
     '  float streak = 1.0 + uStreak * iData.w / dist;',   // 近处下落快，顺着竖直方向拖一点
-    '  mv.xy += position.xy * vec2( sz, sz * streak );',
+    '  vec2 p = position.xy * vec2( 1.0, iSpin.z );',      // 侧倒一点：雪花大多是斜着飘的
+    '  p = vec2( p.x * iSpin.x - p.y * iSpin.y, p.x * iSpin.y + p.y * iSpin.x );',
+    '  mv.xy += p * vec2( sz, sz * streak );',
     '  gl_Position = projectionMatrix * mv;',
     '  vUv = uv;',
     '  vTint = iTint;',
     '  vBright = iData.z * smoothstep( 0.5, 1.5, dist );',  // 糊到镜片上的那两片直接退掉
-    '  float st = clamp( ( dist - uNear ) / uSpan, 0.0, 1.0 ) * 3.0;',
-    '  vStage = st + ( iData.y - 0.5 ) * 0.3;',
+    '  float px = sz / dist * uPx;',                       // 屏幕上大概有多少像素
+    '  float t = clamp( ( uHi - px ) / ( uHi - uLo ), 0.0, 1.0 );',
+    '  float st = pow( t, 0.9 ) * 3.0;',
+    '  vStage = st + ( fract( iData.y * 2.0 ) - 0.5 ) * 0.3;',
+    '  vVar = step( 0.5, iData.y );',
     '}'
   ].join('\n'),
   fragmentShader: [
@@ -59478,13 +59519,15 @@ const flakeMat = new THREE.ShaderMaterial({
     'varying float vStage;',
     'varying float vBright;',
     'varying float vTint;',
+    'varying float vVar;',
     'void main() {',
     '  float st = clamp( vStage, 0.0, 3.0 );',
     '  float a0 = floor( st );',
     '  float f = st - a0;',
     '  float a1 = min( a0 + 1.0, 3.0 );',
-    '  vec4 c0 = texture2D( uAtlas, vec2( ( vUv.x + a0 ) * 0.25, vUv.y ) );',
-    '  vec4 c1 = texture2D( uAtlas, vec2( ( vUv.x + a1 ) * 0.25, vUv.y ) );',
+    '  float base = vVar * 4.0;',
+    '  vec4 c0 = texture2D( uAtlas, vec2( ( vUv.x + a0 + base ) * 0.125, vUv.y ) );',
+    '  vec4 c1 = texture2D( uAtlas, vec2( ( vUv.x + a1 + base ) * 0.125, vUv.y ) );',
     '  float al = mix( c0.a, c1.a, f ) * vBright * uOpacity;',
     '  if ( al < 0.004 ) discard;',
     '  vec3 col = mix( c0.rgb, c1.rgb, f );',
@@ -60410,6 +60453,7 @@ function resize() {
   composer.setPixelRatio(Math.min(window.devicePixelRatio, isSmall ? 1.15 : 1.75));
   composer.setSize(w, h);
   bloom.setSize(w, h);
+  if (flakeMat) flakeMat.uniforms.uPx.value = h / (2 * Math.tan(camera.fov * Math.PI / 360));
 }
 resize();
 window.addEventListener('resize', resize);

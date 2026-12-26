@@ -57969,51 +57969,73 @@ function sprigGeometry() {
 const sprigItems = [];
 const stemItems = [];   // 枝干骨架（细木枝），近看才不像“针插在空气里”
 {
-  const whorls = 26;
+  // 层高不再等距、每层枝数不再固定、方位角也不再等分：
+  // 规规矩矩的轮生一圈一圈、枝尖对齐成一圈亮环，是“假”的最大来源
+  const whorls = 21 + Math.floor(Math.random() * 7);   // 21–27 层
+  const layerT = [];
+  {
+    let acc = 0;
+    for (let k = 0; k < whorls; k++) {
+      acc += 0.52 + Math.random() * 0.96;              // 层间距忽密忽疏
+      layerT.push(acc);
+    }
+    const last = layerT[whorls - 1];
+    for (let k = 0; k < whorls; k++) {
+      layerT[k] = Math.max(0, Math.min(0.985, layerT[k] / last + (Math.random() - 0.5) * 0.013));
+    }
+  }
+
   for (let k = 0; k < whorls; k++) {
-    const t = k / (whorls - 1);
+    const t = layerT[k];
     const y = BASE + t * H * 0.985;
     const r = radiusAt(t);
-    const branches = Math.max(5, Math.round(16 - 11 * t));
-    const off = t * 2.4 + Math.random() * 0.5;
+    const branches = Math.max(4, Math.round((16.5 - 12 * t) * (0.7 + Math.random() * 0.66)));
 
+    // 每层起始角独立随机，不再层层递进成一条螺旋
+    let a = Math.random() * Math.PI * 2;
     for (let b = 0; b < branches; b++) {
-      const a = off + (b / branches) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      // 角间隔本身也抖：允许几根挤在一起、别处留豁口
+      a += (Math.PI * 2 / branches) * (0.5 + Math.random() * 1.0);
       const dirX = Math.cos(a), dirZ = Math.sin(a);
-      const len = r * (0.88 + Math.random() * 0.16);
-      const droop = (0.11 + Math.random() * 0.09) * (1.15 - t * 0.5);
-      const tipY = y - droop * len;
-      const bow = (Math.random() - 0.5) * 0.16;
+      const yb = y + (Math.random() - 0.5) * 0.16;
+      const len = r * (0.7 + Math.random() * 0.46);
+      const droop = (0.06 + Math.random() * 0.16) * (1.15 - t * 0.5);
+      const tipY = yb - droop * len;
+      const bow = (Math.random() - 0.5) * 0.26;
       const bx = -dirZ * bow, bz = dirX * bow;
 
       // 枝干：从树干外缘拉到梢头
       stemItems.push({
-        x0: dirX * r * 0.1, y0: y + 0.03, z0: dirZ * r * 0.1,
+        x0: dirX * r * 0.1, y0: yb + 0.03, z0: dirZ * r * 0.1,
         x1: dirX * len * 1.02, y1: tipY + 0.02, z1: dirZ * len * 1.02,
         rad: 0.026 + (1 - t) * 0.016
       });
 
       // 沿枝铺小枝簇：卡片朝外、梢头方向与枝同向
-      const nSpr = 15;
+      // 每根枝的簇数、簇长、疏密各不相同，中间还随机缺一段，长势才参差
+      const nSpr = Math.max(7, Math.round(9 + Math.random() * 13));
+      const lenK = 0.82 + Math.random() * 0.44;
+      const gapAt = Math.random() * nSpr;
       for (let s = 0; s < nSpr; s++) {
+        if (s > 1 && s < nSpr - 2 && Math.abs(s - gapAt) < 1.15 && Math.random() < 0.85) continue;
         const f = (0.14 + 0.92 * (s / (nSpr - 1))) * (0.94 + Math.random() * 0.1);
         const px = dirX * len * f + bx * Math.sin(f * Math.PI);
         const pz = dirZ * len * f + bz * Math.sin(f * Math.PI);
-        const py = y + (tipY - y) * f * f;
+        const py = yb + (tipY - yb) * f * f;
 
         // 枝的切线（解析求导），小枝簇沿它朝外
         const tanX = dirX * len + bx * Math.PI * Math.cos(f * Math.PI);
         const tanZ = dirZ * len + bz * Math.PI * Math.cos(f * Math.PI);
-        const tanY = 2 * (tipY - y) * f;
+        const tanY = 2 * (tipY - yb) * f;
 
         sprigItems.push({
-          x: px + (Math.random() - 0.5) * 0.05,
-          y: py + (Math.random() - 0.5) * 0.05,
-          z: pz + (Math.random() - 0.5) * 0.05,
-          fx: tanX + (Math.random() - 0.5) * 0.3,
-          fy: tanY - 0.12 * Math.random() - 0.05 - (1 - t) * 0.3,
-          fz: tanZ + (Math.random() - 0.5) * 0.3,
-          len: (0.24 + Math.random() * 0.15) * (1.16 - t * 0.4),
+          x: px + (Math.random() - 0.5) * 0.1,
+          y: py + (Math.random() - 0.5) * 0.11,
+          z: pz + (Math.random() - 0.5) * 0.1,
+          fx: tanX * (0.84 + Math.random() * 0.36) + (Math.random() - 0.5) * 0.6,
+          fy: tanY - 0.05 - Math.random() * 0.34 - (1 - t) * 0.3,
+          fz: tanZ * (0.84 + Math.random() * 0.36) + (Math.random() - 0.5) * 0.6,
+          len: (0.24 + Math.random() * 0.15) * (1.16 - t * 0.4) * lenK,
           t
         });
       }
@@ -58021,7 +58043,7 @@ const stemItems = [];   // 枝干骨架（细木枝），近看才不像“针�
   }
 
   // 补一些穿插在里面的小簇，填掉层与层之间的空
-  const fillers = isSmall ? 4200 : 9000;
+  const fillers = isSmall ? 4600 : 10400;
   for (let i = 0; i < fillers; i++) {
     const t = Math.pow(Math.random(), 0.75);
     const y = BASE + t * H * 0.98;
@@ -58356,59 +58378,68 @@ const ornHookGeo = new THREE.TorusGeometry(0.3, 0.06, 6, 14);
 const ornHooks = new THREE.InstancedMesh(ornHookGeo, ornCapMat, ORN_N);
 ornHooks.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
+/* --- 花环绳：一条真正缠在树上的螺旋绳，彩球的头全部挂在它上面 --- */
+const ropeCurve = (() => {
+  const pts = [];
+  const TURNS = 6.1, T0 = 0.05, T1 = 0.945, SAMPLES = 240;
+  for (let i = 0; i <= SAMPLES; i++) {
+    const s = i / SAMPLES;
+    const t = T0 + (T1 - T0) * s;
+    const ang = s * Math.PI * 2 * TURNS + 0.9;
+    const r = radiusAt(t) * 1.0 + 0.24 + Math.sin(s * 41.0) * 0.012;
+    const y = BASE + t * H + Math.sin(s * 17.0) * 0.02;
+    pts.push(new THREE.Vector3(Math.cos(ang) * r, y, Math.sin(ang) * r));
+  }
+  return new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.35);
+})();
+const rope = new THREE.Mesh(
+  new THREE.TubeGeometry(ropeCurve, 720, 0.021, 6, false),
+  new THREE.MeshStandardMaterial({
+    color: 0x8b2430, roughness: 0.9, metalness: 0.08,
+    envMap: ENV, envMapIntensity: 0.25
+  })
+);
+tree.add(rope);
+
 const ornData = [];
 {
   const palette = [0xd7263d, 0xf6c445, 0xeef3ff, 0x3aa8c1, 0x8e4ec6, 0xf07b3c, 0x2f8f5b];
-  const dummy = new THREE.Object3D();
-  const dummyCap = new THREE.Object3D();
-  const dummyHook = new THREE.Object3D();
+  const radial = new THREE.Vector3();
 
   for (let i = 0; i < ORN_N; i++) {
-    const t = 0.05 + Math.random() * 0.84;
-    const y = BASE + t * H;
-    const r = radiusAt(t) * 0.9 + 0.1;
-    const a = Math.random() * Math.PI * 2;
-    const size = 0.16 + Math.random() * 0.1;
-    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    // 沿绳等分取锚点，再抖一点，间距才不会像机器排的
+    const s = Math.min(0.985, 0.02 + ((i + 0.35 + Math.random() * 0.3) / ORN_N) * 0.96);
+    const p = ropeCurve.getPoint(s);
+    const tan = ropeCurve.getTangent(s).normalize();
+    radial.set(p.x, 0, p.z);
+    if (radial.lengthSq() < 1e-6) radial.set(1, 0, 0);
+    radial.normalize();
 
+    const size = 0.15 + Math.random() * 0.1;
     // 形体：约三分之一做成水滴 / 长球，别全是正圆
     const kind = Math.random();
-    const sy = kind < 0.2 ? 1.32 + Math.random() * 0.14 : (kind < 0.34 ? 0.82 : 1);
+    const sy = kind < 0.2 ? 1.3 + Math.random() * 0.16 : (kind < 0.34 ? 0.82 : 1);
     const sxz = sy > 1 ? 0.84 : (sy < 1 ? 1.06 : 1);
+    const thread = 0.085 + Math.random() * 0.075;   // 露在外面的那段挂线
+    const L = thread + size * sy * 0.95;            // 球心到锚点（摆长）
+    const tilt = 0.03 + Math.random() * 0.1;        // 静止时略微往外靠，不贴死在针叶里
+    const rest = new THREE.Vector3(radial.x * tilt, -1, radial.z * tilt).normalize();
 
-    dummy.position.set(x, y, z);
-    dummy.scale.set(size * sxz, size * sy, size * sxz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    ornBalls.setMatrixAt(i, dummy.matrix);
-    // 一部分哑光、一部分高亮的配色，金属感有层次
+    ornData.push({
+      ax: p.x, ay: p.y, az: p.z,
+      tx: tan.x, ty: tan.y, tz: tan.z,
+      L, thread, size, sy, sxz,
+      rest, dir: rest.clone(),
+      vel: new THREE.Vector3(),
+      x: 0, y: 0, z: 0,
+      spin: Math.random() * Math.PI * 2, spinV: 0,
+      sleep: true
+    });
+
     const col = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
     if (Math.random() < 0.22) col.lerp(new THREE.Color(0xffffff), 0.45);
     ornBalls.setColorAt(i, col);
-
-    // 盖子按球的实际缩放抬到顶部
-    dummyCap.position.set(x, y + size * sy * 0.94, z);
-    dummyCap.scale.setScalar(size);
-    dummyCap.rotation.set(0, 0, 0);
-    dummyCap.updateMatrix();
-    ornCaps.setMatrixAt(i, dummyCap.matrix);
-
-    dummyHook.position.set(x, y + size * sy * 0.94 + size * 0.3, z);
-    dummyHook.scale.setScalar(size);
-    dummyHook.rotation.set(0, a + Math.PI / 2, 0);
-    dummyHook.updateMatrix();
-    ornHooks.setMatrixAt(i, dummyHook.matrix);
-
-    // 切向：球被碰之后沿这个方向荡
-    ornData.push({
-      x, y, z, size, sy, sxz, a,
-      tx: -Math.sin(a), tz: Math.cos(a),
-      t0: -1, amp: 0, w: 3.2 + Math.random() * 1.8
-    });
   }
-  ornBalls.instanceMatrix.needsUpdate = true;
-  ornCaps.instanceMatrix.needsUpdate = true;
-  ornHooks.instanceMatrix.needsUpdate = true;
   if (ornBalls.instanceColor) ornBalls.instanceColor.needsUpdate = true;
 }
 tree.add(ornBalls, ornCaps, ornHooks);
@@ -58416,53 +58447,135 @@ tree.add(ornBalls, ornCaps, ornHooks);
 const ornDummy = new THREE.Object3D();
 const ornDummyCap = new THREE.Object3D();
 const ornDummyHook = new THREE.Object3D();
-const ornAxis = new THREE.Vector3();
+const ornUp = new THREE.Vector3(0, 1, 0);
+const ornZ = new THREE.Vector3(0, 0, 1);
+const ornTmp = new THREE.Vector3();
+const ornTmpQ = new THREE.Quaternion();
 
-function placeOrn(i, ang) {
+// 球与绳之间的那段挂线
+const ornThreadGeo = new THREE.BufferGeometry();
+const ornThreadPos = new Float32Array(ORN_N * 6);
+ornThreadGeo.setAttribute('position', new THREE.BufferAttribute(ornThreadPos, 3));
+const ornThreads = new THREE.LineSegments(ornThreadGeo, new THREE.LineBasicMaterial({
+  color: 0xd9c9a3, transparent: true, opacity: 0.72
+}));
+ornThreads.frustumCulled = false;
+tree.add(ornThreads);
+
+// dir = 锚点指向球心的单位向量：球吊在绳上，只能沿以锚点为心的球面摆
+function placeOrn(i) {
   const o = ornData[i];
-  const dx = o.tx * Math.sin(ang) * 0.8;
-  const dz = o.tz * Math.sin(ang) * 0.8;
-  const dy = -(1 - Math.cos(ang)) * 0.8;
-  ornDummy.position.set(o.x + dx, o.y + dy, o.z + dz);
-  ornAxis.set(o.tx, 0, o.tz);
-  ornDummy.quaternion.setFromAxisAngle(ornAxis, ang * 0.55);
+  const cx = o.ax + o.dir.x * o.L;
+  const cy = o.ay + o.dir.y * o.L;
+  const cz = o.az + o.dir.z * o.L;
+  o.x = cx; o.y = cy; o.z = cz;   // 供点击判定用
+
+  // 局部 +Y 始终朝着锚点，球的“头”就永远冲着绳子
+  ornTmp.copy(o.dir).negate();
+  ornDummy.quaternion.setFromUnitVectors(ornUp, ornTmp);
+  if (o.spin) {
+    ornTmpQ.setFromAxisAngle(ornUp, o.spin);
+    ornDummy.quaternion.multiply(ornTmpQ);
+  }
+  ornDummy.position.set(cx, cy, cz);
   ornDummy.scale.set(o.size * o.sxz, o.size * o.sy, o.size * o.sxz);
   ornDummy.updateMatrix();
   ornBalls.setMatrixAt(i, ornDummy.matrix);
 
-  ornDummyCap.position.set(o.x + dx, o.y + dy + o.size * o.sy * 0.94, o.z + dz);
+  // 金属盖永远贴在球顶（朝锚点那一侧）
+  const topK = o.size * o.sy * 0.93;
+  ornDummyCap.position.set(cx - o.dir.x * topK, cy - o.dir.y * topK, cz - o.dir.z * topK);
   ornDummyCap.quaternion.copy(ornDummy.quaternion);
   ornDummyCap.scale.setScalar(o.size);
   ornDummyCap.updateMatrix();
   ornCaps.setMatrixAt(i, ornDummyCap.matrix);
 
-  ornDummyHook.position.set(o.x + dx, o.y + dy + o.size * o.sy * 0.94 + o.size * 0.3, o.z + dz);
-  ornDummyHook.quaternion.copy(ornDummy.quaternion);
-  ornDummyHook.rotateY(o.a + Math.PI / 2);
-  ornDummyHook.scale.setScalar(o.size);
+  // 小环套在绳上：环面法向对齐绳子的切线
+  ornTmp.set(o.tx, o.ty, o.tz);
+  ornDummyHook.position.set(o.ax, o.ay, o.az);
+  ornDummyHook.quaternion.setFromUnitVectors(ornZ, ornTmp);
+  ornDummyHook.scale.setScalar(o.size * 0.9);
   ornDummyHook.updateMatrix();
   ornHooks.setMatrixAt(i, ornDummyHook.matrix);
 }
 
+function updateThread(i) {
+  const o = ornData[i];
+  const k = Math.max(0, o.L - o.size * o.sy * 0.86);
+  const b = i * 6;
+  ornThreadPos[b] = o.ax;
+  ornThreadPos[b + 1] = o.ay;
+  ornThreadPos[b + 2] = o.az;
+  ornThreadPos[b + 3] = o.ax + o.dir.x * k;
+  ornThreadPos[b + 4] = o.ay + o.dir.y * k;
+  ornThreadPos[b + 5] = o.az + o.dir.z * k;
+}
+
+for (let i = 0; i < ORN_N; i++) { placeOrn(i); updateThread(i); }
+ornBalls.instanceMatrix.needsUpdate = true;
+ornCaps.instanceMatrix.needsUpdate = true;
+ornHooks.instanceMatrix.needsUpdate = true;
+ornThreadGeo.getAttribute('position').needsUpdate = true;
+
+/* --- 单摆物理：切向重力 + 空气阻尼 + 绳长约束 ---
+   锚点固定在绳上，球只能绕锚点在球面上走；点一下给一个切向初速度，
+   之后就按 θ'' = -(g/L)·sinθ 荡，振幅按 e^(-kt) 衰减。 */
+const ORN_G = 5.2;         // 场景单位下的重力加速度
+const ORN_DAMP = 0.72;     // 空气阻尼（1/s）
+const ORN_MAXV = 2.4;      // 限速，别点出飞球
+const ornAcc = new THREE.Vector3();
+let ornLastT = 0;
+
 function updateOrnaments(now) {
+  if (!ornLastT) { ornLastT = now; return; }
+  let dt = now - ornLastT;
+  ornLastT = now;
+  if (dt <= 0) return;
+  dt = Math.min(dt, 0.05);
+  const steps = Math.max(1, Math.ceil(dt / 0.012));
+  const h = dt / steps;
   let dirty = false;
+
   for (let i = 0; i < ORN_N; i++) {
     const o = ornData[i];
-    if (o.t0 < 0) continue;
-    const age = now - o.t0;
-    if (age > 3.6) {
-      o.t0 = -1;
-      o.amp = 0;
-      placeOrn(i, 0);
-    } else {
-      placeOrn(i, o.amp * Math.sin(o.w * age) * Math.exp(-0.95 * age));
-    }
+    if (o.sleep) continue;
     dirty = true;
+
+    for (let n = 0; n < steps; n++) {
+      // 重力扣掉径向分量，只剩沿球面的切向加速度
+      const gd = -ORN_G * o.dir.y;                       // g·dir，g = (0,-G,0)
+      ornAcc.set(-o.dir.x * gd, -ORN_G - o.dir.y * gd, -o.dir.z * gd);
+      o.vel.addScaledVector(ornAcc, h);
+      o.vel.multiplyScalar(Math.max(0, 1 - ORN_DAMP * h));
+      const sp = o.vel.length();
+      if (sp > ORN_MAXV) o.vel.multiplyScalar(ORN_MAXV / sp);
+      // 前进后重新投到球面上，并抹掉沿绳方向的速度分量
+      o.dir.addScaledVector(o.vel, h / o.L);
+      o.dir.normalize();
+      const vr = o.vel.dot(o.dir);
+      o.vel.addScaledVector(o.dir, -vr);
+    }
+
+    o.spinV *= Math.max(0, 1 - 1.4 * dt);
+    o.spin += o.spinV * dt;
+
+    // 摆到几乎静止且回到静止方向，就让它睡下，省算力
+    const ang = ornTmp.copy(o.dir).angleTo(o.rest);
+    if (o.vel.lengthSq() < 3e-5 && ang < 0.01) {
+      o.dir.copy(o.rest);
+      o.vel.set(0, 0, 0);
+      o.spinV = 0;
+      o.sleep = true;
+    }
+    placeOrn(i);
+    updateThread(i);
   }
+
   if (dirty) {
     ornBalls.instanceMatrix.needsUpdate = true;
     ornCaps.instanceMatrix.needsUpdate = true;
     ornHooks.instanceMatrix.needsUpdate = true;
+    ornThreadGeo.getAttribute('position').needsUpdate = true;
   }
 }
 mark('light_string');
@@ -59546,8 +59659,33 @@ function toggleText() {
 
 function pokeOrnament(i) {
   const o = ornData[i];
-  o.t0 = nowSec();
-  o.amp = 0.72 + Math.random() * 0.32;
+  // 推的方向：从镜头指向球，再投到这个球的切平面里（球只能沿球面走）
+  const push = new THREE.Vector3(o.x, o.y, o.z).sub(camera.position);
+  push.y *= 0.2;
+  if (push.lengthSq() < 1e-5) push.set(0, 1, 0);
+  push.normalize();
+  push.addScaledVector(o.dir, -push.dot(o.dir));
+  if (push.lengthSq() < 1e-5) return;
+  push.normalize();
+
+  // 给一个约 0.5 rad 的摆角初速度：v = θ·√(g·L)
+  const kick = (0.68 + Math.random() * 0.2) * Math.sqrt(ORN_G * o.L);
+  o.vel.addScaledVector(push, kick);
+  o.spinV += (Math.random() - 0.5) * 4.2;
+  o.sleep = false;
+
+  // 同一根绳上的邻近球会被带着一起荡一点
+  for (let j = 0; j < ORN_N; j++) {
+    if (j === i) continue;
+    const p = ornData[j];
+    const d = Math.hypot(p.ax - o.ax, p.ay - o.ay, p.az - o.az);
+    if (d > 1.2) continue;
+    const w = (1 - d / 1.2) * 0.3;
+    const q = push.clone().addScaledVector(p.dir, -push.dot(p.dir));
+    if (q.lengthSq() < 1e-6) continue;
+    p.vel.addScaledVector(q.normalize(), kick * w);
+    p.sleep = false;
+  }
 }
 
 function repaintBulb(i) {

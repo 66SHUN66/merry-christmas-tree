@@ -60638,9 +60638,9 @@ const TOAST_PILL = [
 ];
 // 开场那句邀约要更轻：不要描边、不要明显药丸，只在暗处浮一层几乎看不见的底
 const TOAST_SOFT = [
-  'padding:5px 13px', 'background:rgba(8,11,18,.34)', 'border:none',
-  'color:rgba(255,232,196,.78)', 'font-size:11.5px', 'letter-spacing:.16em',
-  'text-shadow:0 1px 10px rgba(0,0,0,.85)',
+  'padding:6px 14px', 'background:rgba(8,11,18,.46)', 'border:none',
+  'color:rgba(255,236,204,.92)', 'font-size:12px', 'letter-spacing:.15em',
+  'text-shadow:0 1px 12px rgba(0,0,0,.9),0 0 22px rgba(255,214,140,.18)',
   'backdrop-filter:blur(5px)', '-webkit-backdrop-filter:blur(5px)'
 ];
 function toast(msg, ms, soft) {
@@ -61630,7 +61630,7 @@ function onTap(cx, cy) {
 }
 mark('eggs');
 if (location.search.indexOf('dbg=1') >= 0) {
-  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, star: tapStar, fw: () => launchFirework(gifts[luckyIdx >= 0 ? luckyIdx : 0]), fwAt: (i) => launchFirework(gifts[i]), lx: () => luckyFx, lucky: () => ({ idx: luckyIdx, wait: +luckyWait.toFixed(2), n: gifts.length }), fws: () => { let n = 0; for (let i = 0; i < FW_N; i++) if (fwLife[i] > 0) n++; return { n, head: fwHead, flying: rockets.filter((r) => r.alive).length }; }, stepFw: (n, t0) => { for (let k = 0; k < (n || 1); k++) updateFireworks(1 / 60, (t0 || 0) + k / 60); return fwHead; }, gw: () => gifts.map((g) => { const v = g.getWorldPosition(new THREE.Vector3()).project(camera); return [Math.round((v.x * 0.5 + 0.5) * innerWidth), Math.round((-v.y * 0.5 + 0.5) * innerHeight)]; }), hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
+  window.__dbg = { toast, power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, star: tapStar, fw: () => launchFirework(gifts[luckyIdx >= 0 ? luckyIdx : 0]), fwAt: (i) => launchFirework(gifts[i]), lx: () => luckyFx, lucky: () => ({ idx: luckyIdx, wait: +luckyWait.toFixed(2), n: gifts.length }), fws: () => { let n = 0; for (let i = 0; i < FW_N; i++) if (fwLife[i] > 0) n++; return { n, head: fwHead, flying: rockets.filter((r) => r.alive).length }; }, stepFw: (n, t0) => { for (let k = 0; k < (n || 1); k++) updateFireworks(1 / 60, (t0 || 0) + k / 60); return fwHead; }, gw: () => gifts.map((g) => { const v = g.getWorldPosition(new THREE.Vector3()).project(camera); return [Math.round((v.x * 0.5 + 0.5) * innerWidth), Math.round((-v.y * 0.5 + 0.5) * innerHeight)]; }), hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
   window.__dbg.state = () => ({
     powered, powerLevel: +powerLevel.toFixed(3), starCold: +starCold.toFixed(3),
     pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,
@@ -61910,16 +61910,14 @@ renderer.setAnimationLoop(() => {
     const loader = document.getElementById('loader');
     loader.classList.add('done');
     setTimeout(() => loader.remove(), 900);
-    // 开场不吭声：先让人自己看一会儿。12 秒还一点没动才浮一行很淡的字，
-    // 30 秒还没点亮再轻轻提一句；一旦点亮立刻作废。
-    let touched = false;
-    window.addEventListener('pointerdown', () => { touched = true; }, { passive: true });
-    setTimeout(() => {
-      if (!powered && !touched) toast('单击树顶的星星 · 点亮灯串', 4200, true);
-    }, 12000);
+    // 一进来就告诉人该点哪儿：首帧后轻轻浮一行，不等用户摸索
     setTimeout(() => {
       if (!powered) toast('单击树顶的星星 · 点亮灯串', 4200, true);
-    }, 30000);
+    }, 500);
+    // 还没点亮的话，过一会儿再提一句；一旦点亮立刻作废
+    setTimeout(() => {
+      if (!powered) toast('单击树顶的星星 · 点亮灯串', 4200, true);
+    }, 24000);
   }
 });
 /* ===================== 自适应 ===================== */

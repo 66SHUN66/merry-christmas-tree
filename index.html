@@ -60316,7 +60316,7 @@ function toast(msg, ms, soft) {
   }, ms || 3200);
 }
 
-/* ---------- ① 通电点亮：双击树顶星，灯串自下而上依次亮 ---------- */
+/* ---------- ① 通电点亮：单击树顶星，灯串自下而上依次亮 ---------- */
 let powered = false;            // 是否已通电
 let powerStart = -1;            // 本次通电扫描开始的时刻
 let powerLevel = 0;             // 0→1：整棵树的暖光跟着亮起来
@@ -60344,20 +60344,20 @@ function powerOn(replay) {
   toast(replay ? '重新通电 · 灯串再亮一遍' : '通电 · 灯串从下往上亮起来', 3000);
 }
 
-/* 单击星聚字，双击星通电：两次点击靠时间差分开 */
+/* 单击星 = 通电点亮；双击星 = 聚出 SHUN。两下靠时间差分开，单击要等 210ms 才确定 */
 let starTapTO = 0;
 function tapStar() {
   if (starTapTO) {
     clearTimeout(starTapTO);
     starTapTO = 0;
-    powerOn(powered);
+    toggleText();               // 双击 → 雪花聚字
     return;
   }
   starPulse = 1;
   starTapTO = setTimeout(() => {
     starTapTO = 0;
-    toggleText();
-  }, 250);
+    powerOn(powered);           // 单击 → 灯串亮起
+  }, 210);
 }
 
 /* ---------- ② 会弹的灯珠：连点同一条灯带上的 2 颗 → 变音阶，点哪颗响哪颗 ---------- */
@@ -61179,7 +61179,7 @@ function onTap(cx, cy) {
 }
 mark('eggs');
 if (location.search.indexOf('dbg=1') >= 0) {
-  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
+  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale, turn: bulbTurnOf, bulb: tapBulb, star: tapStar, hist: () => bulbHist.map((h) => ({ i: h.i, t: +h.t.toFixed(2) })) };
   window.__dbg.state = () => ({
     powered, powerLevel: +powerLevel.toFixed(3), starCold: +starCold.toFixed(3),
     pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,
@@ -61455,10 +61455,10 @@ renderer.setAnimationLoop(() => {
     let touched = false;
     window.addEventListener('pointerdown', () => { touched = true; }, { passive: true });
     setTimeout(() => {
-      if (!powered && !touched) toast('双击树顶的星星 · 把灯串点亮', 4200, true);
+      if (!powered && !touched) toast('单击树顶的星星 · 点亮灯串', 4200, true);
     }, 12000);
     setTimeout(() => {
-      if (!powered) toast('双击树顶的星星 · 把灯串点亮', 4200, true);
+      if (!powered) toast('单击树顶的星星 · 点亮灯串', 4200, true);
     }, 30000);
   }
 });

@@ -57854,78 +57854,74 @@ tree.add(pot);
 }
 
 /* --- 树的暗色内芯 --- */
-const coreGeo = new THREE.ConeGeometry(R * 0.78, H, 24, 3, true);
+const coreGeo = new THREE.ConeGeometry(R * 0.6, H, 28, 4, true);
 {
-  // 内芯不要一个光锥子，顶点抖一抖，藏在针叶里才不露“黑锥壳”
+  // 内芯只当“阴影里的实体”，不要让它的大平面透出来变成木片
   const cp = coreGeo.attributes.position;
   for (let i = 0; i < cp.count; i++) {
     const x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
-    const k = 0.86 + 0.28 * Math.random();
-    cp.setXYZ(i, x * k, y + (Math.random() - 0.5) * 0.12, z * k);
+    const k = 0.9 + 0.18 * Math.random();
+    cp.setXYZ(i, x * k, y + (Math.random() - 0.5) * 0.1, z * k);
   }
   coreGeo.computeVertexNormals();
 }
 const core = new THREE.Mesh(
   coreGeo,
-  new THREE.MeshStandardMaterial({ color: 0x143b26, roughness: 0.98, metalness: 0, flatShading: true })
+  new THREE.MeshStandardMaterial({ color: 0x0b2317, roughness: 1, metalness: 0 })
 );
 core.position.y = BASE + H / 2;
 tree.add(core);
 
-/* --- 针叶：不画实心锥，改用“小枝簇”卡片，边缘才有真实的羽状破碎感 --- */
-// 一簇 = 中轴小枝 + 一大蓬长短不齐的针 + 内部一点点软团，近看才不会是一根鱼骨
-function sprigTexture() {
-  const S = 768;
+/* ===================== 针叶：真枝序 + 细密针叶 ===================== */
+/* 之前是把大扇面针叶卡片一圈圈贴在锥面上，远看就是“木片搭的三角锥”。
+   现在先立三级枝序（主干→主枝→侧枝，全部带下垂和侧偏），再把小针叶簇绕着枝轴四周撒上去：
+   簇小、密、翻滚角随机，从任何角度看都是毛茸茸的枝条，而不是一层层平面。 */
+function needleTexture() {
+  const S = 512;
   const c = document.createElement('canvas');
   c.width = S; c.height = S;
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, S, S);
   ctx.lineCap = 'round';
 
-  // 1) 不铺软团：alphaTest 会把渐变软边切成硬边“叶片”，只靠针本身堆密度
-
-  // 2) 中轴小枝
-  ctx.strokeStyle = 'rgba(150,160,140,0.75)';
-  ctx.lineWidth = 3.4;
-  ctx.beginPath();
-  ctx.moveTo(S * 0.5, S * 0.99);
-  ctx.lineTo(S * 0.5, S * 0.04);
-  ctx.stroke();
-
-  // 3) 主体针叶：细、密、长短参差，簇的轮廓才是毛的
-  const N = 86;
+  // 针叶：从下部中轴附近密密地向外斜挑，短、细、数量多 —— 这样的簇才是“绒”的，
+  // 画长画粗就变成叶片/干草。中轴不画线：真枝干是几何体画的，贴图里留线会被读成干草。
+  const N = 1500;
   for (let i = 0; i < N; i++) {
-    const f = i / (N - 1);
-    const y = S * (0.97 - f * 0.94) + (Math.random() - 0.5) * S * 0.01;
-    const len = S * (0.3 - f * 0.17) * (0.5 + Math.random() * 0.95);
-    for (const dir of [-1, 1]) {
-      const ang = (0.3 + Math.random() * 0.72) * dir;
-      const x2 = S * 0.5 + Math.sin(ang) * len;
-      const y2 = y - Math.cos(ang) * len * 0.72;
-      const g = ctx.createLinearGradient(S * 0.5, y, x2, y2);
-      g.addColorStop(0, 'rgba(255,255,255,0.95)');
-      g.addColorStop(0.7, 'rgba(238,246,233,0.72)');
-      g.addColorStop(1, 'rgba(202,220,196,0.16)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 1.3 + (1 - f) * 1.5 + Math.random() * 0.9;
-      ctx.beginPath();
-      ctx.moveTo(S * 0.5, y);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-    }
+    const f = Math.pow(Math.random(), 0.85);              // 0 底部 → 1 梢头
+    const y = S * (0.99 - f * 0.97);
+    const taper = Math.sin(Math.min(1, 0.08 + f * 1.02) * Math.PI * 0.95);   // 中段宽、两端收
+    const sgn = i % 2 ? 1 : -1;
+    const ang = 0.18 + Math.random() * 1.22;              // 与枝轴的夹角
+    const len = S * (0.07 + Math.random() * 0.3) * (0.35 + 0.85 * Math.max(0.08, taper));
+    // 针从离中轴一点点的地方起笔：中轴留一条软的空当，
+    // 卡片从侧面看才不会缩成一根发亮的“干草棍”（靠别的卡片叠过来补密度）
+    const x0 = S * 0.5 + sgn * (S * 0.015 + Math.random() * S * 0.08);
+    const x2 = x0 + sgn * Math.sin(ang) * len;
+    const y2 = y - Math.cos(ang) * len * 0.55;
+    const g = ctx.createLinearGradient(x0, y, x2, y2);
+    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.65, 'rgba(236,245,230,0.85)');
+    g.addColorStop(1, 'rgba(198,220,190,0.3)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 0.7 + Math.random() * 0.95;
+    ctx.beginPath();
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
   }
 
-  // 4) 散在缝隙里的短针，把轮廓彻底打碎
-  for (let i = 0; i < 320; i++) {
-    const x = S * (0.1 + Math.random() * 0.8);
-    const y = S * (0.08 + Math.random() * 0.9);
+  // 更细更短的乱针，把簇的外轮廓彻底打毛
+  for (let i = 0; i < 900; i++) {
+    const x = S * (0.05 + Math.random() * 0.9);
+    const y = S * (0.03 + Math.random() * 0.95);
     const a = Math.random() * Math.PI * 2;
-    const l = S * (0.014 + Math.random() * 0.05);
-    ctx.strokeStyle = 'rgba(232,242,226,' + (0.28 + Math.random() * 0.45).toFixed(2) + ')';
-    ctx.lineWidth = 1.2 + Math.random() * 1.8;
+    const l = S * (0.014 + Math.random() * 0.04);
+    ctx.strokeStyle = 'rgba(226,240,220,' + (0.45 + Math.random() * 0.45).toFixed(2) + ')';
+    ctx.lineWidth = 0.6 + Math.random() * 0.7;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l * 0.8);
+    ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l * 0.85);
     ctx.stroke();
   }
 
@@ -57935,29 +57931,19 @@ function sprigTexture() {
   return tex;
 }
 
-// 两片交叉的卡片：从任何角度看都有体积，不会变成一条缝
-function sprigGeometry() {
+// 一簇针叶 = 两片交叉卡片（比三片省三分之一面数，靠数量堆密度）
+function tuftGeometry() {
   const pos = [], uv = [], idx = [];
-  const quad = (ax, az) => {
+  const quad = (rot) => {
+    const cs = Math.cos(rot), sn = Math.sin(rot);
     const b = pos.length / 3;
-    pos.push(-0.5 * ax, 0, -0.5 * az, 0.5 * ax, 0, 0.5 * az, 0.5 * ax, 1, 0.5 * az, -0.5 * ax, 1, -0.5 * az);
+    const corners = [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]];
+    for (const pt of corners) pos.push(pt[0] * cs, pt[1], pt[0] * sn);
     uv.push(0, 0, 1, 0, 1, 1, 0, 1);
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
-  quad(1, 0);
-  quad(0, 1);
-  // 第三片斜着插进去，三片一起才不会有明显的“纸片感”
-  {
-    const a = Math.PI / 3, ca = Math.cos(a), sa = Math.sin(a);
-    const b = pos.length / 3;
-    const pts = [
-      [-0.5 * ca, 0, -0.5 * sa], [0.5 * ca, 0, 0.5 * sa],
-      [0.5 * ca, 1, 0.5 * sa], [-0.5 * ca, 1, -0.5 * sa]
-    ];
-    for (const pt of pts) pos.push(pt[0], pt[1], pt[2]);
-    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-    idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
-  }
+  quad(0);
+  quad(Math.PI / 2);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -57966,208 +57952,288 @@ function sprigGeometry() {
   return g;
 }
 
-const sprigItems = [];
-const stemItems = [];   // 枝干骨架（细木枝），近看才不像“针插在空气里”
+const tufts = [];         // 针叶簇
+const branchSegs = [];    // 木枝骨架（多段折线 → 合并成一根管线网格）
+const snowAnchors = [];   // 枝上积雪的落点
 {
-  // 层高不再等距、每层枝数不再固定、方位角也不再等分：
-  // 规规矩矩的轮生一圈一圈、枝尖对齐成一圈亮环，是“假”的最大来源
-  const whorls = 21 + Math.floor(Math.random() * 7);   // 21–27 层
-  const layerT = [];
-  {
-    let acc = 0;
-    for (let k = 0; k < whorls; k++) {
-      acc += 0.52 + Math.random() * 0.96;              // 层间距忽密忽疏
-      layerT.push(acc);
-    }
-    const last = layerT[whorls - 1];
-    for (let k = 0; k < whorls; k++) {
-      layerT[k] = Math.max(0, Math.min(0.985, layerT[k] / last + (Math.random() - 0.5) * 0.013));
+  const T = new THREE.Vector3(), N1 = new THREE.Vector3(), N2 = new THREE.Vector3();
+  const UP = new THREE.Vector3(0, 1, 0);
+  const DEN = isSmall ? 1.5 : 1;   // 手机上把针叶放稀一点
+
+  function frame(tx, ty, tz) {
+    T.set(tx, ty, tz).normalize();
+    N1.copy(Math.abs(T.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : UP);
+    N1.crossVectors(T, N1).normalize();
+    N2.crossVectors(T, N1).normalize();
+  }
+
+  // 在枝的一点上绕枝轴撒一圈针叶簇：这是“有体积”而不是“贴一片”的关键
+  function sow(px, py, pz, tx, ty, tz, t, len, k) {
+    frame(tx, ty, tz);
+    const a0 = Math.random() * Math.PI * 2;
+    for (let i = 0; i < k; i++) {
+      const a = a0 + (i / k) * Math.PI * 2 + (Math.random() - 0.5) * 1.1;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const nx = N1.x * ca + N2.x * sa;
+      const ny = N1.y * ca + N2.y * sa;
+      const nz = N1.z * ca + N2.z * sa;
+      // 簇朝「枝的切线 + 外张」，再整把打乱方向：每簇都歪一点，才不会拼成扇面
+      const out = 0.2 + Math.random() * 0.7;
+      const dx = tx + nx * out + (Math.random() - 0.5) * 0.6;
+      const dy = ty * (0.35 + Math.random() * 0.95) + ny * out + (Math.random() - 0.55) * 0.7;
+      const dz = tz + nz * out + (Math.random() - 0.5) * 0.6;
+      const L = Math.hypot(dx, dy, dz) || 1;
+      tufts.push({
+        x: px + nx * 0.012, y: py + ny * 0.012, z: pz + nz * 0.012,
+        dx: dx / L, dy: dy / L, dz: dz / L,
+        roll: Math.random() * Math.PI * 2,
+        len: len * (0.78 + Math.random() * 0.5),
+        t
+      });
     }
   }
 
-  for (let k = 0; k < whorls; k++) {
-    const t = layerT[k];
-    const y = BASE + t * H * 0.985;
-    const r = radiusAt(t);
-    const branches = Math.max(4, Math.round((16.5 - 12 * t) * (0.7 + Math.random() * 0.66)));
-
-    // 每层起始角独立随机，不再层层递进成一条螺旋
-    let a = Math.random() * Math.PI * 2;
-    for (let b = 0; b < branches; b++) {
-      // 角间隔本身也抖：允许几根挤在一起、别处留豁口
-      a += (Math.PI * 2 / branches) * (0.5 + Math.random() * 1.0);
-      const dirX = Math.cos(a), dirZ = Math.sin(a);
-      const yb = y + (Math.random() - 0.5) * 0.16;
-      const len = r * (0.7 + Math.random() * 0.46);
-      const droop = (0.06 + Math.random() * 0.16) * (1.15 - t * 0.5);
-      const tipY = yb - droop * len;
-      const bow = (Math.random() - 0.5) * 0.26;
-      const bx = -dirZ * bow, bz = dirX * bow;
-
-      // 枝干：从树干外缘拉到梢头
-      stemItems.push({
-        x0: dirX * r * 0.1, y0: yb + 0.03, z0: dirZ * r * 0.1,
-        x1: dirX * len * 1.02, y1: tipY + 0.02, z1: dirZ * len * 1.02,
-        rad: 0.026 + (1 - t) * 0.016
-      });
-
-      // 沿枝铺小枝簇：卡片朝外、梢头方向与枝同向
-      // 每根枝的簇数、簇长、疏密各不相同，中间还随机缺一段，长势才参差
-      const nSpr = Math.max(7, Math.round(9 + Math.random() * 13));
-      const lenK = 0.82 + Math.random() * 0.44;
-      const gapAt = Math.random() * nSpr;
-      for (let s = 0; s < nSpr; s++) {
-        if (s > 1 && s < nSpr - 2 && Math.abs(s - gapAt) < 1.15 && Math.random() < 0.85) continue;
-        const f = (0.14 + 0.92 * (s / (nSpr - 1))) * (0.94 + Math.random() * 0.1);
-        const px = dirX * len * f + bx * Math.sin(f * Math.PI);
-        const pz = dirZ * len * f + bz * Math.sin(f * Math.PI);
-        const py = yb + (tipY - yb) * f * f;
-
-        // 枝的切线（解析求导），小枝簇沿它朝外
-        const tanX = dirX * len + bx * Math.PI * Math.cos(f * Math.PI);
-        const tanZ = dirZ * len + bz * Math.PI * Math.cos(f * Math.PI);
-        const tanY = 2 * (tipY - yb) * f;
-
-        sprigItems.push({
-          x: px + (Math.random() - 0.5) * 0.1,
-          y: py + (Math.random() - 0.5) * 0.11,
-          z: pz + (Math.random() - 0.5) * 0.1,
-          fx: tanX * (0.84 + Math.random() * 0.36) + (Math.random() - 0.5) * 0.6,
-          fy: tanY - 0.05 - Math.random() * 0.34 - (1 - t) * 0.3,
-          fz: tanZ * (0.84 + Math.random() * 0.36) + (Math.random() - 0.5) * 0.6,
-          len: (0.24 + Math.random() * 0.15) * (1.16 - t * 0.4) * lenK,
-          t
-        });
+  // 沿一条折线按步长撒针叶
+  function sowAlong(pts, t, step, k, lenBase, lenTip) {
+    const lim = pts.length - 1;
+    for (let i = 1; i <= lim; i++) {
+      const A = pts[i - 1], B = pts[i];
+      const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
+      const seg = Math.hypot(dx, dy, dz) || 1e-4;
+      const n = Math.max(1, Math.round(seg / (step * DEN)));
+      const tx = dx / seg, ty = dy / seg, tz = dz / seg;
+      for (let j = 0; j < n; j++) {
+        const f = j / n;
+        const tt = (i - 1 + f) / lim;
+        const len = (lenBase + (lenTip - lenBase) * tt) * (0.88 + Math.random() * 0.3);
+        sow(A.x + dx * f, A.y + dy * f, A.z + dz * f, tx, ty, tz, t, len, k);
+        if (Math.random() < 0.4) snowAnchors.push({ x: A.x + dx * f, y: A.y + dy * f, z: A.z + dz * f });
       }
     }
   }
 
-  // 补一些穿插在里面的小簇，填掉层与层之间的空
-  const fillers = isSmall ? 4600 : 10400;
-  for (let i = 0; i < fillers; i++) {
-    const t = Math.pow(Math.random(), 0.75);
-    const y = BASE + t * H * 0.98;
-    // 有一半刻意压在外缘，把轮廓撑成蓬松的一团
-    const outer = Math.random() < 0.5;
-    const r = radiusAt(t) * (outer ? 0.78 + Math.random() * 0.26 : 0.45 + Math.random() * 0.32);
-    const a = Math.random() * Math.PI * 2;
-    sprigItems.push({
-      x: Math.cos(a) * r,
-      y,
-      z: Math.sin(a) * r,
-      fx: Math.cos(a), fy: -0.45 - Math.random() * 0.5, fz: Math.sin(a),
-      len: (0.2 + Math.random() * 0.16) * (1.12 - t * 0.32),
-      t
-    });
+  // 折线上按弧长取一点和切线
+  function at(pts, f) {
+    let total = 0;
+    const segs = [];
+    for (let i = 1; i < pts.length; i++) {
+      const d = pts[i].distanceTo(pts[i - 1]);
+      segs.push(d); total += d;
+    }
+    let want = total * Math.min(1, Math.max(0, f));
+    for (let i = 1; i < pts.length; i++) {
+      const d = segs[i - 1] || 1e-4;
+      if (want <= d || i === pts.length - 1) {
+        const g = Math.min(1, want / d);
+        const A = pts[i - 1], B = pts[i];
+        return {
+          p: new THREE.Vector3().lerpVectors(A, B, g),
+          tan: new THREE.Vector3().subVectors(B, A).normalize()
+        };
+      }
+      want -= d;
+    }
   }
-  // 树心里再垫一层暗簇，枝条之间的空洞透出来才不会是一片死黑
-  const innerFill = isSmall ? 900 : 2200;
-  for (let i = 0; i < innerFill; i++) {
+
+  // —— 主枝：从树干先微微上扬，然后一路下垂，梢头因此是软的，不是硬锥面
+  const whorls = 19 + Math.floor(Math.random() * 6);
+  const layerT = [];
+  {
+    let acc = 0;
+    for (let k = 0; k < whorls; k++) { acc += 0.5 + Math.random() * 1.0; layerT.push(acc); }
+    const last = layerT[whorls - 1];
+    for (let k = 0; k < whorls; k++) {
+      layerT[k] = Math.max(0, Math.min(0.985, layerT[k] / last + (Math.random() - 0.5) * 0.012));
+    }
+  }
+
+  const primaries = [];
+  for (let k = 0; k < whorls; k++) {
+    const t = layerT[k];
+    const y0 = BASE + t * H * 0.965 + (Math.random() - 0.5) * 0.14;
+    const r = radiusAt(t);
+    const nB = Math.max(4, Math.round((14.5 - 9.5 * t) * (0.75 + Math.random() * 0.55)));
+    let a = Math.random() * Math.PI * 2;
+    for (let b = 0; b < nB; b++) {
+      a += (Math.PI * 2 / nB) * (0.55 + Math.random() * 0.9);
+      const dirX = Math.cos(a), dirZ = Math.sin(a);
+      const len = r * (0.8 + Math.random() * 0.32);
+      const droop = (0.14 + Math.random() * 0.2) * (1.25 - t * 0.6);
+      const rise = (0.03 + Math.random() * 0.07) * (0.5 + t);
+      const sway = (Math.random() - 0.5) * 0.18;
+      const SEG = 6;
+      const pts = [];
+      for (let i = 0; i <= SEG; i++) {
+        const f = i / SEG;
+        const d = len * f;
+        const lat = Math.sin(f * Math.PI) * sway * len;
+        pts.push(new THREE.Vector3(
+          dirX * d - dirZ * lat,
+          y0 + rise * len * Math.sin(f * 2.0) - droop * len * Math.pow(f, 2.2),
+          dirZ * d + dirX * lat
+        ));
+      }
+      branchSegs.push({ pts, r0: 0.026 + (1 - t) * 0.014, r1: 0.006 });
+      primaries.push({ pts, t });
+
+      // —— 侧枝：主枝上分出来的小枝，梢头最密，轮廓才有毛边
+      const nSub = 3 + Math.floor(Math.random() * 3);
+      for (let s = 0; s < nSub; s++) {
+        const f = 0.3 + (0.6 * (s + 0.2 + Math.random() * 0.75)) / nSub;
+        const base = at(pts, Math.min(0.97, f));
+        if (!base) continue;
+        const p0 = base.p, tn = base.tan;
+        const swing = (Math.random() < 0.5 ? -1 : 1) * (0.9 + Math.random() * 0.9);
+        const bx = tn.x * Math.cos(swing) - tn.z * Math.sin(swing);
+        const bz = tn.x * Math.sin(swing) + tn.z * Math.cos(swing);
+        const sl = len * (0.2 + Math.random() * 0.16);
+        const sub = [p0.clone()];
+        for (let i = 1; i <= 3; i++) {
+          const g = i / 3;
+          sub.push(new THREE.Vector3(
+            p0.x + bx * sl * g,
+            p0.y + tn.y * sl * g * 0.35 - sl * 0.6 * g * g,
+            p0.z + bz * sl * g
+          ));
+        }
+        branchSegs.push({ pts: sub, r0: 0.009, r1: 0.003 });
+        sowAlong(sub, t, 0.062, 2, 0.2, 0.27);
+      }
+    }
+  }
+
+  // 主枝本身也铺满针叶，梢头更长
+  for (const br of primaries) sowAlong(br.pts, br.t, 0.062, 3, 0.24, 0.31);
+
+  // 树心压一层暗簇：缝隙里透出来的是深绿，不是黑洞
+  const inner = isSmall ? 700 : 1600;
+  for (let i = 0; i < inner; i++) {
     const t = Math.pow(Math.random(), 0.8);
-    const y = BASE + t * H * 0.97;
-    const r = radiusAt(t) * (0.1 + Math.random() * 0.45);
-    const a = Math.random() * Math.PI * 2;
-    sprigItems.push({
-      x: Math.cos(a) * r,
-      y,
-      z: Math.sin(a) * r,
-      fx: Math.cos(a), fy: -0.3 - Math.random() * 0.5, fz: Math.sin(a),
-      len: (0.2 + Math.random() * 0.14) * (1.1 - t * 0.3),
-      t
-    });
+    const rr = radiusAt(t) * (0.12 + Math.random() * 0.42);
+    const ang = Math.random() * Math.PI * 2;
+    sow(Math.cos(ang) * rr, BASE + t * H * 0.95, Math.sin(ang) * rr,
+      Math.cos(ang), -0.35 - Math.random() * 0.5, Math.sin(ang), t, 0.14, 2);
+  }
+
+  // 中层的补空簇：填掉层与层之间透光的横缝，方向全随机，不会拼成平面
+  const fill = isSmall ? 800 : 2400;
+  for (let i = 0; i < fill; i++) {
+    const t = Math.pow(Math.random(), 0.85);
+    const rr = radiusAt(t) * (0.45 + Math.random() * 0.55);
+    const ang = Math.random() * Math.PI * 2;
+    const px = Math.cos(ang) * rr, pz = Math.sin(ang) * rr, py = BASE + t * H * 0.95;
+    const dx = Math.cos(ang) + (Math.random() - 0.5) * 1.2;
+    const dy = (Math.random() - 0.5) * 1.4;
+    const dz = Math.sin(ang) + (Math.random() - 0.5) * 1.2;
+    sow(px, py, pz, dx, dy, dz, t, 0.2 + Math.random() * 0.08, 2);
   }
 }
 
 {
-  const sprigGeo = sprigGeometry();
-  // 三张不同随机种子的贴图轮着用，整棵树才不会到处是同一片“羽毛”在重复
-  const sprMat = [];
+  const tuftGeo = tuftGeometry();
+  const mats = [];
   for (let v = 0; v < 3; v++) {
-    sprMat.push(new THREE.MeshStandardMaterial({
-      map: sprigTexture(),
-      alphaTest: 0.3,
+    mats.push(new THREE.MeshStandardMaterial({
+      map: needleTexture(),
+      alphaTest: 0.34,
       side: THREE.DoubleSide,
-      roughness: 1,
+      roughness: 0.92,
       metalness: 0,
-      emissive: 0x06130b,
-      emissiveIntensity: 0.3,
+      emissive: 0x07200f,
+      emissiveIntensity: 0.28,
       envMap: ENV,
-      envMapIntensity: 0.04
+      envMapIntensity: 0.05
     }));
   }
   const buckets = [[], [], []];
-  for (let i = 0; i < sprigItems.length; i++) buckets[i % 3].push(sprigItems[i]);
+  for (let i = 0; i < tufts.length; i++) buckets[i % 3].push(tufts[i]);
 
-  const fwd = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const nrm = new THREE.Vector3();
-  const ref = new THREE.Vector3();
-  const mtx = new THREE.Matrix4();
-  const scl = new THREE.Vector3();
-  const color = new THREE.Color();
+  const fwd = new THREE.Vector3(), side = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const ref = new THREE.Vector3(), mtx = new THREE.Matrix4();
+  const scl = new THREE.Vector3(), color = new THREE.Color();
 
   for (let b = 0; b < 3; b++) {
     const list = buckets[b];
-    const sprigs = new THREE.InstancedMesh(sprigGeo, sprMat[b], list.length);
+    const mesh = new THREE.InstancedMesh(tuftGeo, mats[b], list.length);
     for (let i = 0; i < list.length; i++) {
       const it = list[i];
-      // 朝向再抖一点：梢头方向、卡片翻滚角都随机，簇与簇之间不会排成环
-      fwd.set(
-        it.fx + (Math.random() - 0.5) * 0.22,
-        it.fy - Math.random() * 0.16,
-        it.fz + (Math.random() - 0.5) * 0.22
-      ).normalize();
+      fwd.set(it.dx, it.dy, it.dz).normalize();
       ref.set(0, 1, 0);
       if (Math.abs(fwd.y) > 0.94) ref.set(1, 0, 0);
       side.crossVectors(fwd, ref).normalize();
-      side.applyAxisAngle(fwd, Math.random() * Math.PI * 2);
+      side.applyAxisAngle(fwd, it.roll);
       nrm.crossVectors(side, fwd).normalize();
 
       mtx.makeBasis(side, fwd, nrm);
-      scl.set(it.len * (0.66 + Math.random() * 0.22), it.len * (0.86 + Math.random() * 0.3), 1);
+      scl.set(it.len * (0.72 + Math.random() * 0.3), it.len, 1);
       mtx.scale(scl);
       mtx.setPosition(it.x, it.y, it.z);
-      sprigs.setMatrixAt(i, mtx);
+      mesh.setMatrixAt(i, mtx);
 
-      // 深绿到苔绿：梢头亮一点，内层压暗，体积感就出来了
-      const hue = 0.3 + Math.random() * 0.045;
-      // 越靠外越亮、靠里压暗，枝条才有前后层次，不会锈成一片
-      const rr = Math.min(1.15, Math.hypot(it.x, it.z) / Math.max(0.12, radiusAt(it.t)));
-      const light = (0.085 + it.t * 0.05 + Math.pow(Math.random(), 2.1) * 0.1) * (0.62 + 0.6 * rr);
-      color.setHSL(hue, 0.48 + Math.random() * 0.3, light);
-      sprigs.setColorAt(i, color);
+      // 外缘亮、内层暗、树顶偏亮：枝条之间才有前后层次
+      const rr = Math.min(1.2, Math.hypot(it.x, it.z) / Math.max(0.15, radiusAt(it.t)));
+      const hue = 0.302 + Math.random() * 0.038;
+      const light = (0.092 + it.t * 0.048 + Math.pow(Math.random(), 2.4) * 0.05) * (0.64 + 0.5 * rr);
+      color.setHSL(hue, 0.38 + Math.random() * 0.26, Math.min(0.26, light));
+      mesh.setColorAt(i, color);
     }
-    sprigs.instanceMatrix.needsUpdate = true;
-    if (sprigs.instanceColor) sprigs.instanceColor.needsUpdate = true;
-    tree.add(sprigs);
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    tree.add(mesh);
   }
 }
 
-/* --- 枝干骨架 --- */
+/* --- 木枝骨架：三级枝序合成一根管线网格，一个 draw call --- */
 {
-  const stemGeo = new THREE.CylinderGeometry(0.032, 1, 1, 5, 1);
-  stemGeo.translate(0, 0.5, 0);
-  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3b3222, roughness: 0.95, metalness: 0.02, flatShading: true });
-  const stems = new THREE.InstancedMesh(stemGeo, stemMat, stemItems.length);
-  const dummy = new THREE.Object3D();
-  const up = new THREE.Vector3(0, 1, 0);
-  const dir = new THREE.Vector3();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  for (let i = 0; i < stemItems.length; i++) {
-    const it = stemItems[i];
-    a.set(it.x0, it.y0, it.z0);
-    b.set(it.x1, it.y1, it.z1);
-    dir.subVectors(b, a);
-    const len = dir.length();
-    dummy.position.copy(a);
-    dummy.quaternion.setFromUnitVectors(up, dir.normalize());
-    dummy.scale.set(it.rad, len, it.rad);
-    dummy.updateMatrix();
-    stems.setMatrixAt(i, dummy.matrix);
+  const pos = [], nrm = [], idx = [];
+  const tan = new THREE.Vector3(), nA = new THREE.Vector3(), nB = new THREE.Vector3();
+  const SIDES = 5;
+
+  for (const seg of branchSegs) {
+    const pts = seg.pts;
+    const base = pos.length / 3;
+    let prevN = null;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      tan.subVectors(b, a).normalize();
+      if (!prevN) {
+        nA.copy(Math.abs(tan.y) > 0.92 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
+        nA.crossVectors(tan, nA).normalize();
+      } else {
+        nA.copy(prevN).addScaledVector(tan, -prevN.dot(tan)).normalize();
+      }
+      prevN = nA.clone();
+      nB.crossVectors(tan, nA).normalize();
+      const f = pts.length > 1 ? i / (pts.length - 1) : 0;
+      const r = seg.r0 + (seg.r1 - seg.r0) * f;
+      for (let s = 0; s < SIDES; s++) {
+        const ang = (s / SIDES) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const nx = nA.x * ca + nB.x * sa;
+        const ny = nA.y * ca + nB.y * sa;
+        const nz = nA.z * ca + nB.z * sa;
+        pos.push(pts[i].x + nx * r, pts[i].y + ny * r, pts[i].z + nz * r);
+        nrm.push(nx, ny, nz);
+      }
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      for (let s = 0; s < SIDES; s++) {
+        const s2 = (s + 1) % SIDES;
+        const a0 = base + i * SIDES + s, a1 = base + i * SIDES + s2;
+        const b0 = base + (i + 1) * SIDES + s, b1 = base + (i + 1) * SIDES + s2;
+        idx.push(a0, b0, b1, a0, b1, a1);
+      }
+    }
   }
-  stems.instanceMatrix.needsUpdate = true;
-  tree.add(stems);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: 0x2b2015, roughness: 1, metalness: 0, side: THREE.DoubleSide
+  }));
+  tree.add(mesh);
 }
 
 /* --- 雪块几何：球面顶点按位置哈希轻轻抖一遍（顶点共享，法线是连续的），做出柔软起伏的雪堆 --- */
@@ -58225,10 +58291,10 @@ function snowLump(rough) {
   });
   const capGeos = [snowLump(0.22), snowLump(0.32), snowLump(0.4)];
   const picks = [];
-  for (const s of stemItems) {
-    if (Math.random() > 0.58) continue;
+  for (const s of snowAnchors) {
+    if (Math.random() > 0.13) continue;
     const n = 1 + Math.floor(Math.random() * 2);
-    for (let j = 0; j < n; j++) picks.push({ s, f: 0.35 + Math.random() * 0.62 });
+    for (let j = 0; j < n; j++) picks.push({ s });
   }
   const groups = [[], [], []];
   picks.forEach((p, i) => groups[i % 3].push(p));
@@ -58237,11 +58303,11 @@ function snowLump(rough) {
     if (!groups[v].length) continue;
     const caps = new THREE.InstancedMesh(capGeos[v], capMat, groups[v].length);
     for (let i = 0; i < groups[v].length; i++) {
-      const { s, f } = groups[v][i];
-      const x = s.x0 + (s.x1 - s.x0) * f;
-      const y = s.y0 + (s.y1 - s.y0) * f * 0.9;
-      const z = s.z0 + (s.z1 - s.z0) * f;
-      const sz = 0.04 + Math.random() * 0.045;
+      const { s } = groups[v][i];
+      const x = s.x;
+      const y = s.y;
+      const z = s.z;
+      const sz = 0.035 + Math.random() * 0.045;
       d.position.set(x, y + sz * 0.38, z);
       d.rotation.set(Math.random() * 0.7 - 0.35, Math.random() * 6.28, Math.random() * 0.7 - 0.35);
       d.scale.set(
@@ -58386,7 +58452,7 @@ const ropeCurve = (() => {
     const s = i / SAMPLES;
     const t = T0 + (T1 - T0) * s;
     const ang = s * Math.PI * 2 * TURNS + 0.9;
-    const r = radiusAt(t) * 1.0 + 0.24 + Math.sin(s * 41.0) * 0.012;
+    const r = radiusAt(t) * 0.98 + 0.42 + Math.sin(s * 41.0) * 0.012;
     const y = BASE + t * H + Math.sin(s * 17.0) * 0.02;
     pts.push(new THREE.Vector3(Math.cos(ang) * r, y, Math.sin(ang) * r));
   }

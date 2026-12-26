@@ -173,6 +173,52 @@
     .lever{padding:13px 9px 8px;border-radius:22px;}
     .lever .cap{font-size:9.5px;letter-spacing:.06em;}
   }
+  /* ===== 彩蛋说明面板 ===== */
+  .eggSheet{
+    position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
+    padding:24px;background:rgba(4,7,14,.6);
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+    opacity:0;pointer-events:none;transition:opacity .26s cubic-bezier(.32,.72,0,1);
+  }
+  .eggSheet.on{opacity:1;pointer-events:auto;}
+  .eggCard{
+    width:min(720px,94vw);max-height:min(78vh,660px);display:flex;flex-direction:column;
+    background:linear-gradient(180deg,rgba(16,23,36,.95),rgba(9,13,22,.95));
+    border:1px solid rgba(255,255,255,.13);border-radius:20px;
+    box-shadow:0 40px 90px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(255,214,140,.06) inset;
+    transform:translateY(10px) scale(.985);
+    transition:transform .3s cubic-bezier(.32,.72,0,1);overflow:hidden;
+  }
+  .eggSheet.on .eggCard{transform:none;}
+  .eggHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 22px 14px;}
+  .eggHead h2{margin:0;font-size:19px;letter-spacing:.26em;font-weight:600;color:#f6e8c8;}
+  .eggHead p{margin:7px 0 0;font-size:11.5px;letter-spacing:.08em;color:rgba(255,255,255,.34);}
+  .eggClose{
+    appearance:none;border:0;cursor:pointer;width:30px;height:30px;border-radius:999px;flex:0 0 auto;
+    background:rgba(255,255,255,.08);color:rgba(255,255,255,.68);font-size:16px;line-height:1;
+    display:flex;align-items:center;justify-content:center;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .eggClose:hover{background:rgba(255,255,255,.16);color:#fff;}
+  .eggList{overflow:auto;-webkit-overflow-scrolling:touch;padding:2px 16px 18px;}
+  .eggItem{display:grid;grid-template-columns:26px 1fr;gap:4px 10px;padding:11px 6px;border-top:1px solid rgba(255,255,255,.07);}
+  .eggItem:first-child{border-top:0;}
+  .eggNo{font-size:11px;color:rgba(255,214,140,.5);font-variant-numeric:tabular-nums;text-align:right;padding-top:2px;}
+  .eggName{font-size:13.5px;color:rgba(255,255,255,.92);letter-spacing:.02em;}
+  .eggHow{grid-column:2;font-size:12.5px;color:#ffd98a;margin-top:1px;}
+  .eggWhat{grid-column:2;font-size:12px;color:rgba(255,255,255,.42);margin-top:3px;line-height:1.5;}
+  @media (max-width:760px){
+    .eggSheet{padding:12px;}
+    .eggCard{max-height:82vh;border-radius:16px;}
+    .eggHead{padding:15px 15px 10px;}
+    .eggHead h2{font-size:16px;letter-spacing:.18em;}
+    .eggHead p{font-size:10.5px;}
+    .eggList{padding:2px 10px 14px;}
+    .eggItem{grid-template-columns:22px 1fr;gap:3px 8px;padding:10px 4px;}
+    .eggName{font-size:13px;}
+    .eggHow{font-size:12px;}
+    .eggWhat{font-size:11.5px;}
+  }
 </style>
 </head>
 <body>
@@ -194,6 +240,20 @@
   <button id="btnTwinkle" class="on">闪烁</button>
   <button id="btnReset">复位</button>
   <button id="btnSound" class="on">音效</button>
+  <button id="btnEggs">彩蛋</button>
+</div>
+
+<div class="eggSheet" id="eggSheet" aria-hidden="true">
+  <div class="eggCard" role="dialog" aria-label="彩蛋说明">
+    <div class="eggHead">
+      <div>
+        <h2>彩蛋</h2>
+        <p>15 颗彩蛋 + 2 个隐藏玩法 · 点歪了就按「复位」</p>
+      </div>
+      <button class="eggClose" id="eggClose" aria-label="关闭">×</button>
+    </div>
+    <div class="eggList" id="eggList"></div>
+  </div>
 </div>
 
 <div class="lever" id="lever" role="slider" aria-label="拉杆：把雪聚成 shuan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
@@ -60359,6 +60419,59 @@ btnTwinkle.addEventListener('click', () => {
   btnTwinkle.classList.toggle('on', twinkleOn);
 });
 document.getElementById('btnReset').addEventListener('click', resetView);
+
+/* ===== 彩蛋说明：一个按钮把全部玩法列出来 ===== */
+const EGG_LIST = [
+  ['点亮整树', '单击树顶那颗金色的五角星', '灯串自下而上依次亮起，配一声“嗡—叮”'],
+  ['音阶灯珠', '通电后，3 秒内点同一圈灯带上的两颗灯珠', '进入音阶模式，之后点哪颗响哪颗'],
+  ['一颗流星', '在夜空快速双击（两下要挨得很近）', '一颗流星斜着划过，树顶星冷蓝 6 秒'],
+  ['流星雨', '1 秒内在夜空连点三下', '整片星空开始下流星'],
+  ['抖雪', '摇一摇手机，或左右快速横甩', '枝头积雪多一层，雪粉落下'],
+  ['雪花玻璃球', '双击任意一颗彩球（单击只是轻荡一下）', '球里生成只属于这一颗球的雪景'],
+  ['彩蛋礼盒', '找那只悬着三粒金色火星的礼盒', '点它放一朵小烟花'],
+  ['雪地脚印', '在树下的雪面上按住拖动', '留下一串脚印 + 踩雪声，十几秒后被新雪填平'],
+  ['堆雪人', '双击树下的雪地空地', '堆一个雪人，最多三个；按“复位”清空'],
+  ['八音盒', '点树冠外挂着的那只铜铃', '铜铃奏一遍 Jingle Bells，灯珠按拍闪'],
+  ['雪崩', '对着树顶星快速连点五下', '整树积雪一起落下，镜头轻震'],
+  ['北极星星轨', '点夜空里那颗最亮的星（树的左上方）', '星星绕它转出同心弧星轨，约 6 秒'],
+  ['彩球掉落', '同一颗彩球连点三次', '球脱落、滚进雪里；再点它一次飞回原位'],
+  ['标题化雪', '双击标题“Merry Christmas”', '字母逐个碎成雪花飘走，几秒后拼回'],
+  ['吹气', '长按底部“音效”0.62 秒，允许麦克风', '对着麦克风吹：雪被吹歪，树枝会晃'],
+  ['拼字', '拖右侧拉杆到底 / 双击树顶星', '雪聚成 shuan / shun 两个字'],
+  ['真实时间', '看标题下面那行小字', '12/24 晚八点后夜空有极光；圣诞当天凌晨金色雪拼字；平时显示倒计时']
+];
+(function buildEggSheet() {
+  const sheet = document.getElementById('eggSheet');
+  const listEl = document.getElementById('eggList');
+  const btn = document.getElementById('btnEggs');
+  const closeBtn = document.getElementById('eggClose');
+  if (!sheet || !listEl || !btn || !closeBtn) return;
+  EGG_LIST.forEach((e, k) => {
+    const row = document.createElement('div');
+    row.className = 'eggItem';
+    const no = document.createElement('div');
+    no.className = 'eggNo';
+    no.textContent = (k + 1 < 10 ? '0' : '') + (k + 1);
+    const name = document.createElement('div');
+    name.className = 'eggName';
+    name.textContent = e[0];
+    const how = document.createElement('div');
+    how.className = 'eggHow';
+    how.textContent = e[1];
+    const what = document.createElement('div');
+    what.className = 'eggWhat';
+    what.textContent = e[2];
+    row.appendChild(no); row.appendChild(name); row.appendChild(how); row.appendChild(what);
+    listEl.appendChild(row);
+  });
+  let eggOpen = false;
+  const openEggs = () => { eggOpen = true; sheet.classList.add('on'); sheet.setAttribute('aria-hidden', 'false'); };
+  const closeEggs = () => { eggOpen = false; sheet.classList.remove('on'); sheet.setAttribute('aria-hidden', 'true'); };
+  btn.addEventListener('click', () => { audioReady(); if (eggOpen) closeEggs(); else openEggs(); });
+  closeBtn.addEventListener('click', closeEggs);
+  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeEggs(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && eggOpen) closeEggs(); });
+})();
 mark('ui_buttons');
 /* ===================== 交互：拉杆 ===================== */
 const leverEl = document.getElementById('lever');

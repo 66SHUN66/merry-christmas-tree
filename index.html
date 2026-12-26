@@ -58578,6 +58578,8 @@ const ornData = [];
     const col = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
     if (Math.random() < 0.22) col.lerp(new THREE.Color(0xffffff), 0.45);
     ornBalls.setColorAt(i, col);
+    // 记下这颗球的颜色：双击点开时，球里那棵小树就用它自己的色
+    ornData[i].col = col.clone();
   }
   if (ornBalls.instanceColor) ornBalls.instanceColor.needsUpdate = true;
 }
@@ -61250,168 +61252,267 @@ const glassTint = new THREE.Mesh(
 glassTint.renderOrder = 7;
 globeRoot.add(glassTint);
 
-// 球里的微缩雪景：雪地由一堆雪堆压出来（不是一个压扁的球），
-// 小树是分层枝桠 + 枝上积雪（不是叠三个光锥），底座是分段车出来的黄铜件
-{
-  const R = GLOBE_R;
-  const moundY = -R * 0.70;                 // 雪地顶面高度
-  const V_UP = new THREE.Vector3(0, 1, 0);
-  const dummy = new THREE.Object3D();
-  const lumpGeo = snowLump(0.26);
-  const snowA = new THREE.MeshStandardMaterial({
-    color: 0xe2edfa, roughness: 0.84, metalness: 0,
-    envMap: ENV, envMapIntensity: 0.5, flatShading: true
-  });
-  const snowB = new THREE.MeshStandardMaterial({
-    color: 0xf5faff, roughness: 0.92, metalness: 0,
-    envMap: ENV, envMapIntensity: 0.35, flatShading: true
-  });
+// 球里的微缩雪景：每颗球装进去的都不一样。树形、枝密度、雪堆、球色小彩灯、
+// 顶星颜色全部由「点开的那颗球」自己派生，所以同一颗球每次点开也是它自己的样子
+const GLR = GLOBE_R;
+const G_MOUND = -GLR * 0.70;
+const G_UP = new THREE.Vector3(0, 1, 0);
+const gDummy = new THREE.Object3D();
+const gShade = new THREE.Color();
 
-  /* --- 雪地：一块压扁的主雪堆 + 一圈碎雪包，轮廓才是碎的 --- */
-  const driftN = isSmall ? 9 : 13;
-  const drifts = new THREE.InstancedMesh(lumpGeo, snowA, driftN);
+const gLumpGeo = snowLump(0.18);
+const gSnowA = new THREE.MeshStandardMaterial({
+  color: 0xe2edfa, roughness: 0.84, metalness: 0,
+  envMap: ENV, envMapIntensity: 0.5, flatShading: true
+});
+const gSnowB = new THREE.MeshStandardMaterial({
+  color: 0xf5faff, roughness: 0.92, metalness: 0,
+  envMap: ENV, envMapIntensity: 0.35, flatShading: true
+});
+
+/* 雪地：容量固定，每次按这颗球重铺 */
+const G_DRIFT_MAX = 18;
+const gDrifts = new THREE.InstancedMesh(gLumpGeo, gSnowA, G_DRIFT_MAX);
+gDrifts.frustumCulled = false;
+globeRoot.add(gDrifts);
+
+/* 枝桠与枝上积雪 */
+const G_BR_MAX = 130;
+const gBranchMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff, roughness: 0.92, metalness: 0,
+  emissive: 0x07160e, emissiveIntensity: 0.5, flatShading: true
+});
+const gBranches = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5, 1), gBranchMat, G_BR_MAX);
+gBranches.frustumCulled = false;
+globeRoot.add(gBranches);
+const G_TIP_MAX = 140;
+const gTips = new THREE.InstancedMesh(gLumpGeo, gSnowB, G_TIP_MAX);
+gTips.frustumCulled = false;
+globeRoot.add(gTips);
+
+/* 枝上挂的小彩灯：颜色就是点开的那颗球自己的颜色（一半换金） */
+const G_LIGHT_MAX = 18;
+const gLightMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+const gLights = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), gLightMat, G_LIGHT_MAX);
+gLights.frustumCulled = false;
+globeRoot.add(gLights);
+
+/* 树顶小星：颜色跟着球走 */
+const gStar = new THREE.Mesh(
+  new THREE.OctahedronGeometry(1, 0),
+  new THREE.MeshStandardMaterial({ color: 0xfff0c8, roughness: 0.4, metalness: 0.15, envMap: ENV, envMapIntensity: 0.6 })
+);
+globeRoot.add(gStar);
+const gStarGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glowTexture('rgba(255,255,255,ALPHA)'), transparent: true, opacity: 0.5,
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+}));
+globeRoot.add(gStarGlow);
+
+const gTrunk = new THREE.Mesh(
+  new THREE.CylinderGeometry(GLR * 0.021, GLR * 0.032, 1, 8),
+  new THREE.MeshStandardMaterial({ color: 0x3a2713, roughness: 1, metalness: 0 })
+);
+globeRoot.add(gTrunk);
+
+// 树根那圈接触阴影：没有它，小树像浮在雪上
+const gContact = new THREE.Mesh(
+  new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshBasicMaterial({
+    map: DOT, color: 0x0a1420, transparent: true, opacity: 0.5,
+    depthWrite: false, toneMapped: false
+  })
+);
+gContact.rotation.x = -Math.PI / 2;
+gContact.renderOrder = 1;
+globeRoot.add(gContact);
+
+/* --- 黄铜底座：顶圈接玻璃、中段收腰、下摆外扩、底边一道亮棱、最下一层毡垫 --- */
+const gBrass = new THREE.MeshStandardMaterial({
+  color: 0xd8ae62, metalness: 1, roughness: 0.22,
+  envMap: ENV, envMapIntensity: 1.9
+});
+const gBrassDim = new THREE.MeshStandardMaterial({
+  color: 0xa9843f, metalness: 1, roughness: 0.42,
+  envMap: ENV, envMapIntensity: 1.2
+});
+const gTopY = -GLR * 0.755;                    // 玻璃正好坐进铜圈的这条线
+const gCup = new THREE.Mesh(new THREE.CylinderGeometry(GLR * 0.685, GLR * 0.762, GLR * 0.12, 44), gBrass);
+gCup.position.y = gTopY - GLR * 0.06;
+globeRoot.add(gCup);
+const gGroove = new THREE.Mesh(new THREE.TorusGeometry(GLR * 0.762, GLR * 0.008, 7, 44), gBrassDim);
+gGroove.rotation.x = Math.PI / 2;
+gGroove.position.y = gTopY - GLR * 0.12;
+globeRoot.add(gGroove);
+const gWaist = new THREE.Mesh(new THREE.CylinderGeometry(GLR * 0.762, GLR * 0.726, GLR * 0.036, 40), gBrass);
+gWaist.position.y = gTopY - GLR * 0.138;
+globeRoot.add(gWaist);
+const gFlare = new THREE.Mesh(new THREE.CylinderGeometry(GLR * 0.726, GLR * 0.815, GLR * 0.088, 44), gBrass);
+gFlare.position.y = gTopY - GLR * 0.200;
+globeRoot.add(gFlare);
+const gLip = new THREE.Mesh(new THREE.TorusGeometry(GLR * 0.812, GLR * 0.010, 8, 44), gBrass);
+gLip.rotation.x = Math.PI / 2;
+gLip.position.y = gTopY - GLR * 0.244;
+globeRoot.add(gLip);
+const gFelt = new THREE.Mesh(
+  new THREE.CylinderGeometry(GLR * 0.80, GLR * 0.79, GLR * 0.022, 36),
+  new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 1, metalness: 0 })
+);
+gFelt.position.y = gTopY - GLR * 0.258;
+globeRoot.add(gFelt);
+
+/* 固定种子的随机：同一颗球每次点开长得一样，换一颗就完全不同 */
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const G_STAR_HI = new THREE.Color(0xfff6e0);
+const G_STAR_GOLD = new THREE.Color(0xffd68c);
+
+function buildGlobeScape(ballCol, ballSize, seed) {
+  const rnd = mulberry32(seed);
+  const R = GLR;
+  const moundY = G_MOUND;
+  const col = ballCol || new THREE.Color(0xd8dde8);
+  // 球大一点，树也略大一点：0.93 ~ 1.09
+  const sizeK = 0.93 + (Math.min(0.26, Math.max(0.14, ballSize || 0.18)) - 0.14) * 1.35;
+
+  /* 雪地：一块主雪堆 + 一圈碎雪包（每颗球的雪量、雪包大小都不一样） */
+  const driftN = Math.min(G_DRIFT_MAX, (isSmall ? 8 : 11) + Math.floor(rnd() * 6));
   for (let i = 0; i < driftN; i++) {
     if (i === 0) {
-      dummy.position.set(0, moundY - R * 0.15, 0);
-      dummy.rotation.set(0, Math.random() * 6.283, 0);
-      dummy.scale.set(R * 0.70, R * 0.16, R * 0.66);
+      gDummy.position.set(0, moundY - R * 0.13, 0);
+      gDummy.rotation.set(0, rnd() * 6.283, 0);
+      gDummy.scale.set(R * (0.55 + rnd() * 0.12), R * (0.12 + rnd() * 0.05), R * (0.52 + rnd() * 0.14));
     } else {
-      const a = (i / driftN) * 6.283 + Math.random() * 0.5;
-      const rr = R * (0.26 + Math.random() * 0.22);
-      const s = R * (0.11 + Math.random() * 0.08);
-      dummy.position.set(Math.cos(a) * rr, moundY - R * 0.12 + Math.random() * R * 0.06, Math.sin(a) * rr);
-      dummy.rotation.set((Math.random() - 0.5) * 0.5, Math.random() * 6.283, (Math.random() - 0.5) * 0.5);
-      dummy.scale.set(s * (1 + Math.random() * 0.6), s * 0.42, s * (1 + Math.random() * 0.6));
+      const a = (i / driftN) * 6.283 + rnd() * 0.6;
+      const rr = R * (0.16 + rnd() * 0.18);
+      const s = R * (0.07 + rnd() * 0.07);
+      gDummy.position.set(Math.cos(a) * rr, moundY - R * 0.12 + rnd() * R * 0.06, Math.sin(a) * rr);
+      gDummy.rotation.set((rnd() - 0.5) * 0.5, rnd() * 6.283, (rnd() - 0.5) * 0.5);
+      gDummy.scale.set(s * (1 + rnd() * 0.5), s * 0.42, s * (1 + rnd() * 0.5));
     }
-    dummy.updateMatrix();
-    drifts.setMatrixAt(i, dummy.matrix);
+    gDummy.updateMatrix();
+    gDrifts.setMatrixAt(i, gDummy.matrix);
   }
-  drifts.instanceMatrix.needsUpdate = true;
-  globeRoot.add(drifts);
+  gDrifts.count = driftN;
+  gDrifts.instanceMatrix.needsUpdate = true;
 
-  /* --- 小树：一层层枝桠，枝尖压着雪 --- */
+  /* 小树：层数 6–9、高低、冠幅、枝的垂度、针叶色、积雪多少，全由这颗球的种子决定 */
   const treeBaseY = moundY + R * 0.005;
-  const treeH = R * 1.02;
-  const treeRad = R * 0.40;
-  const TIERS = 7;
-  const perTier = [];
-  let total = 0;
-  for (let k = 0; k < TIERS; k++) {
-    const n = Math.max(5, Math.round(9 - k * 0.55));
-    perTier.push(n);
-    total += n;
-  }
-  const branchMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 0.92, metalness: 0,
-    emissive: 0x07160e, emissiveIntensity: 0.5, flatShading: true
-  });
-  const branches = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 1, 5, 1), branchMat, total);
-  const tips = new THREE.InstancedMesh(lumpGeo, snowB, total + 3);
-  const shade = new THREE.Color();
+  const treeH = R * (0.92 + rnd() * 0.34) * sizeK;
+  const treeRad = R * (0.30 + rnd() * 0.17) * sizeK;
+  const TIERS = 6 + Math.floor(rnd() * 4);
+  const hue = 0.338 + (rnd() - 0.5) * 0.062;
+  const sat = 0.30 + rnd() * 0.22;
+  const droop0 = 0.18 + rnd() * 0.12;          // 上层枝的下垂角
+  const droopG = 0.24 + rnd() * 0.18;          // 越往下的枝垂得越多
+  const snowP = 0.34 + rnd() * 0.46;           // 这颗树的积雪厚度：有的几乎不压雪，有的压满了
   let bi = 0, ti = 0;
   for (let k = 0; k < TIERS; k++) {
-    const f = k / (TIERS - 1);
-    const y = treeBaseY + treeH * (0.10 + f * 0.80);
+    const f = TIERS > 1 ? k / (TIERS - 1) : 0;
+    const y = treeBaseY + treeH * (0.09 + f * 0.80);
     const rAt = treeRad * Math.pow(1 - f * 0.93, 1.15) + R * 0.02;
-    const n = perTier[k];
-    for (let j = 0; j < n; j++) {
-      const a = (j / n) * 6.283 + k * 0.85 + Math.random() * 0.35;
-      const len = rAt * (0.92 + Math.random() * 0.38);
-      const dir = new THREE.Vector3(Math.cos(a), -(0.26 + f * 0.30) - Math.random() * 0.10, Math.sin(a)).normalize();
+    const n = Math.max(5, Math.round((9 + Math.floor(rnd() * 3)) - f * 4.2));
+    for (let j = 0; j < n && bi < G_BR_MAX; j++) {
+      const a = (j / n) * 6.283 + k * 0.85 + rnd() * 0.5;
+      const len = rAt * (0.82 + rnd() * 0.58);
+      const dir = new THREE.Vector3(Math.cos(a), -(droop0 + f * droopG) - rnd() * 0.12, Math.sin(a)).normalize();
       const bx = Math.cos(a) * rAt * 0.12, bz = Math.sin(a) * rAt * 0.12;
-      dummy.position.set(bx + dir.x * len * 0.5, y + dir.y * len * 0.5, bz + dir.z * len * 0.5);
-      dummy.quaternion.setFromUnitVectors(V_UP, dir);
-      dummy.scale.set(len * 0.26, len, len * 0.26);
-      dummy.updateMatrix();
-      branches.setMatrixAt(bi, dummy.matrix);
-      shade.setHSL(0.355, 0.44, 0.11 + f * 0.06 + Math.random() * 0.03);
-      branches.setColorAt(bi, shade);
+      gDummy.position.set(bx + dir.x * len * 0.5, y + dir.y * len * 0.5, bz + dir.z * len * 0.5);
+      gDummy.quaternion.setFromUnitVectors(G_UP, dir);
+      gDummy.scale.set(len * 0.26, len, len * 0.26);
+      gDummy.updateMatrix();
+      gBranches.setMatrixAt(bi, gDummy.matrix);
+      gShade.setHSL(hue, sat, 0.09 + f * 0.07 + rnd() * 0.04);
+      gBranches.setColorAt(bi, gShade);
       bi++;
-      // 枝上积雪：只落在枝的中外段，压成薄薄一层，像真挂住的一线雪
-      if (Math.random() < 0.58) {
-        const tt = 0.50 + Math.random() * 0.40;
-        const sw = len * (0.15 + Math.random() * 0.08);
-        dummy.position.set(bx + dir.x * len * tt, y + dir.y * len * tt + len * 0.035, bz + dir.z * len * tt);
-        dummy.rotation.set(0, Math.random() * 6.283, 0);
-        dummy.scale.set(sw, sw * 0.17, sw * (0.9 + Math.random() * 0.5));
-        dummy.updateMatrix();
-        tips.setMatrixAt(ti, dummy.matrix);
+      // 枝上积雪：只落在枝的中外段，压成薄薄一层
+      if (rnd() < snowP && ti < G_TIP_MAX - 4) {
+        const tt = 0.48 + rnd() * 0.44;
+        const sw = len * (0.14 + rnd() * 0.11);
+        gDummy.position.set(bx + dir.x * len * tt, y + dir.y * len * tt + len * 0.035, bz + dir.z * len * tt);
+        gDummy.rotation.set(0, rnd() * 6.283, 0);
+        gDummy.scale.set(sw, sw * 0.17, sw * (0.9 + rnd() * 0.5));
+        gDummy.updateMatrix();
+        gTips.setMatrixAt(ti, gDummy.matrix);
         ti++;
       }
     }
   }
-  // 树尖压一点雪，剩两处补在雪地靠里
-  dummy.position.set(0, treeBaseY + treeH * 0.985, 0);
-  dummy.rotation.set(0.25, 0.7, 0.1);
-  dummy.scale.set(R * 0.05, R * 0.038, R * 0.045);
-  dummy.updateMatrix(); tips.setMatrixAt(ti++, dummy.matrix);
+  // 树尖压一点雪
+  gDummy.position.set(0, treeBaseY + treeH * 0.985, 0);
+  gDummy.rotation.set(0.25, rnd() * 6.283, 0.1);
+  gDummy.scale.set(R * 0.05, R * 0.038, R * 0.045);
+  gDummy.updateMatrix(); gTips.setMatrixAt(ti++, gDummy.matrix);
+  // 雪地上再补两处零星的雪
   for (let i = 0; i < 2; i++) {
-    const a = 2.1 + i * 2.7;
-    dummy.position.set(Math.cos(a) * R * 0.3, moundY + R * 0.015, Math.sin(a) * R * 0.3);
-    dummy.rotation.set(0.1, a, 0.12);
-    dummy.scale.set(R * 0.09, R * 0.03, R * 0.07);
-    dummy.updateMatrix(); tips.setMatrixAt(ti++, dummy.matrix);
+    const a = rnd() * 6.283;
+    gDummy.position.set(Math.cos(a) * R * (0.22 + rnd() * 0.2), moundY + R * 0.015, Math.sin(a) * R * (0.22 + rnd() * 0.2));
+    gDummy.rotation.set(0.1, a, 0.12);
+    gDummy.scale.set(R * 0.09, R * 0.03, R * 0.07);
+    gDummy.updateMatrix(); gTips.setMatrixAt(ti++, gDummy.matrix);
   }
-  tips.count = ti;
-  branches.instanceMatrix.needsUpdate = true;
-  if (branches.instanceColor) branches.instanceColor.needsUpdate = true;
-  tips.instanceMatrix.needsUpdate = true;
-  globeRoot.add(branches);
-  globeRoot.add(tips);
+  gTips.count = ti;
+  gBranches.count = bi;
+  gBranches.instanceMatrix.needsUpdate = true;
+  if (gBranches.instanceColor) gBranches.instanceColor.needsUpdate = true;
+  gTips.instanceMatrix.needsUpdate = true;
 
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(R * 0.021, R * 0.032, treeH * 0.34, 8),
-    new THREE.MeshStandardMaterial({ color: 0x3a2713, roughness: 1, metalness: 0 })
-  );
-  trunk.position.set(0, treeBaseY + treeH * 0.16, 0);
-  globeRoot.add(trunk);
+  /* 树干与树根阴影跟着树高走 */
+  gTrunk.scale.set(1, treeH * 0.34, 1);
+  gTrunk.position.set(0, treeBaseY + treeH * 0.16, 0);
+  gContact.scale.setScalar(treeRad * 2.4);
+  gContact.position.set(0, moundY + R * 0.012, 0);
 
-  // 树根那圈接触阴影：没有它，小树像浮在雪上
-  const contact = new THREE.Mesh(
-    new THREE.PlaneGeometry(R * 0.92, R * 0.92),
-    new THREE.MeshBasicMaterial({
-      map: DOT, color: 0x0a1420, transparent: true, opacity: 0.5,
-      depthWrite: false, toneMapped: false
-    })
-  );
-  contact.rotation.x = -Math.PI / 2;
-  contact.position.set(0, moundY + R * 0.012, 0);
-  contact.renderOrder = 1;
-  globeRoot.add(contact);
+  /* 枝上小彩灯：6–11 颗，一半是这颗球的颜色，一半是暖金 */
+  const lightN = 6 + Math.floor(rnd() * 6);
+  const lc = new THREE.Color();
+  const icy = new THREE.Color(0xbfe4ff);
+  // 白球、银球这类几乎没色的球，灯和小星往冰冷的蓝里偏一点，不然在白树上糊成一团
+  const dullK = 1 - Math.min(1, (col.getHSL({ h: 0, s: 0, l: 0 }).s || 0) * 7);
+  for (let i = 0; i < lightN && i < G_LIGHT_MAX; i++) {
+    const f = 0.10 + rnd() * 0.74;
+    const y = treeBaseY + treeH * (0.09 + f * 0.80);
+    const rAt = treeRad * Math.pow(1 - f * 0.93, 1.15) + R * 0.02;
+    const a = rnd() * 6.283;
+    const rr = rAt * (0.52 + rnd() * 0.38);
+    const sz = R * (0.019 + rnd() * 0.013);
+    gDummy.position.set(Math.cos(a) * rr, y - rnd() * R * 0.028, Math.sin(a) * rr);
+    gDummy.rotation.set(0, rnd() * 6.283, 0);
+    gDummy.scale.setScalar(sz);
+    gDummy.updateMatrix();
+    gLights.setMatrixAt(i, gDummy.matrix);
+    if (rnd() < 0.45) lc.copy(G_STAR_GOLD);
+    else { lc.copy(col).lerp(G_STAR_HI, 0.18).lerp(icy, dullK * 0.8); }
+    lc.multiplyScalar(1.45);
+    gLights.setColorAt(i, lc);
+  }
+  gLights.count = lightN;
+  gLights.instanceMatrix.needsUpdate = true;
+  if (gLights.instanceColor) gLights.instanceColor.needsUpdate = true;
 
-  /* --- 黄铜底座：顶圈接玻璃、中段收腰、下摆外扩、底边一道亮棱、最下一层毡垫 --- */
-  const brass = new THREE.MeshStandardMaterial({
-    color: 0xd8ae62, metalness: 1, roughness: 0.22,
-    envMap: ENV, envMapIntensity: 1.9
-  });
-  const brassDim = new THREE.MeshStandardMaterial({
-    color: 0xa9843f, metalness: 1, roughness: 0.42,
-    envMap: ENV, envMapIntensity: 1.2
-  });
-  const topY = -R * 0.755;                    // 玻璃正好坐进铜圈的这条线
-  const cup = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.685, R * 0.762, R * 0.12, 44), brass);
-  cup.position.y = topY - R * 0.06;
-  globeRoot.add(cup);
-  const groove = new THREE.Mesh(new THREE.TorusGeometry(R * 0.762, R * 0.008, 7, 44), brassDim);
-  groove.rotation.x = Math.PI / 2;
-  groove.position.y = topY - R * 0.12;
-  globeRoot.add(groove);
-  const waist = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.762, R * 0.726, R * 0.036, 40), brass);
-  waist.position.y = topY - R * 0.138;
-  globeRoot.add(waist);
-  const flare = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.726, R * 0.815, R * 0.088, 44), brass);
-  flare.position.y = topY - R * 0.200;
-  globeRoot.add(flare);
-  const lip = new THREE.Mesh(new THREE.TorusGeometry(R * 0.812, R * 0.010, 8, 44), brass);
-  lip.rotation.x = Math.PI / 2;
-  lip.position.y = topY - R * 0.244;
-  globeRoot.add(lip);
-  const felt = new THREE.Mesh(
-    new THREE.CylinderGeometry(R * 0.80, R * 0.79, R * 0.022, 36),
-    new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 1, metalness: 0 })
-  );
-  felt.position.y = topY - R * 0.258;
-  globeRoot.add(felt);
+  /* 树顶小星：这颗球的颜色提亮之后当星，光晕同色 */
+  const starY = treeBaseY + treeH * 1.0;
+  const starCol = col.clone().lerp(G_STAR_HI, 0.45).lerp(icy, dullK * 0.7);
+  gStar.material.color.copy(starCol);
+  gStar.material.emissive.copy(col).lerp(G_STAR_HI, 0.4);
+  gStar.material.emissiveIntensity = 1.5 + rnd() * 0.9;
+  gStar.scale.setScalar(R * (0.045 + rnd() * 0.022));
+  gStar.position.set(0, starY, 0);
+  gStar.rotation.set(0, rnd() * 6.283, 0.2 + rnd() * 0.3);
+  gStarGlow.material.color.copy(starCol);
+  gStarGlow.material.opacity = 0.38 + rnd() * 0.26;
+  gStarGlow.scale.setScalar(R * (0.2 + rnd() * 0.1));
+  gStarGlow.position.set(0, starY, 0);
+
+  // 球里的雪：密度、大小、落速也跟着这颗球微调
+  return { snowSize: 0.019 + rnd() * 0.013, snowSpeed: 0.82 + rnd() * 0.5 };
 }
 
 // 球里的雪
@@ -61446,13 +61547,20 @@ globeRoot.add(gsPts);
 let globeOrn = -1;
 let globeT = 0;
 let globeScale = 0;
+let gsSpeedK = 1;
 function openGlobe(i) {
   if (globeOrn >= 0) closeGlobe();
   globeOrn = i;
-  ornData[i].hidden = true;
+  const od = ornData[i];
+  od.hidden = true;
   placeOrn(i);
   ornBalls.instanceMatrix.needsUpdate = true;
   ornCaps.instanceMatrix.needsUpdate = true;
+  // 每颗球里的小雪景都不一样：种子由球的序号定死，同一颗球每次点开都是它自己的样子
+  const seed = (0x9e3779b1 ^ Math.imul(i + 1, 2654435761)) | 0;
+  const cfg = buildGlobeScape(od.col, od.size, seed);
+  gsSpeedK = cfg.snowSpeed;
+  gsPts.material.size = cfg.snowSize;
   globeRoot.visible = true;
   globeScale = 0.35;
   globeT = 9.5;
@@ -61482,7 +61590,7 @@ function updateGlobe(dt, t) {
   globeRoot.rotation.y = t * 0.24;
   globeRoot.rotation.z = Math.sin(t * 0.75) * 0.035;
   for (let i = 0; i < GS_N; i++) {
-    gsPos[i * 3 + 1] -= gsVel[i] * dt;
+    gsPos[i * 3 + 1] -= gsVel[i] * gsSpeedK * dt;
     gsPos[i * 3] += Math.sin(t * 1.5 + gsPh[i]) * 0.05 * dt;
     gsPos[i * 3 + 2] += Math.cos(t * 1.2 + gsPh[i]) * 0.05 * dt;
     const rr = Math.hypot(gsPos[i * 3], gsPos[i * 3 + 2]);
@@ -61528,6 +61636,14 @@ if (location.search.indexOf('dbg=1') >= 0) {
     pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,
     capsN: extraCapsMesh ? extraCapsMesh.count : 0, flake: +flakeBoost.toFixed(3), uSize: flakeMat.uniforms.uSize.value,
     globe: globeOrn, scaleMode
+  });
+  window.__dbg.gl = (i) => ({
+    i, col: ornData[i].col ? ornData[i].col.getHexString() : null,
+    size: +ornData[i].size.toFixed(3),
+    br: gBranches.count, tips: gTips.count, lights: gLights.count,
+    lightHex: (() => { const c = new THREE.Color(); const a = []; for (let k = 0; k < gLights.count; k++) { gLights.getColorAt(k, c); a.push(c.getHexString()); } return a; })(),
+    starHex: gStar.material.color.getHexString(), starScale: +gStar.scale.x.toFixed(4),
+    snowSize: +gsPts.material.size.toFixed(4), snowK: +gsSpeedK.toFixed(3)
   });
 }
 /* ===================== 动画循环 ===================== */

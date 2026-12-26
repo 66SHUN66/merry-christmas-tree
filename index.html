@@ -58617,7 +58617,9 @@ function placeOrn(i) {
     ornDummy.quaternion.multiply(ornTmpQ);
   }
   ornDummy.position.set(cx, cy, cz);
-  ornDummy.scale.set(o.size * o.sxz, o.size * o.sy, o.size * o.sxz);
+  // 被装进雪花玻璃球的那颗先“让位”：缩到看不见，玻璃球收回时再放回来
+  const vs = o.hidden ? 0.0001 : 1;
+  ornDummy.scale.set(o.size * o.sxz * vs, o.size * o.sy * vs, o.size * o.sxz * vs);
   ornDummy.updateMatrix();
   ornBalls.setMatrixAt(i, ornDummy.matrix);
 
@@ -58625,7 +58627,7 @@ function placeOrn(i) {
   const topK = o.size * o.sy * 0.93;
   ornDummyCap.position.set(cx - o.dir.x * topK, cy - o.dir.y * topK, cz - o.dir.z * topK);
   ornDummyCap.quaternion.copy(ornDummy.quaternion);
-  ornDummyCap.scale.setScalar(o.size);
+  ornDummyCap.scale.setScalar(o.size * vs);
   ornDummyCap.updateMatrix();
   ornCaps.setMatrixAt(i, ornDummyCap.matrix);
 
@@ -59477,7 +59479,8 @@ const flakeMat = new THREE.ShaderMaterial({
     uPx: { value: window.innerHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) },
     uHi: { value: 82 },
     uLo: { value: 9 },
-    uStreak: { value: 0.10 }
+    uStreak: { value: 0.10 },
+    uSize: { value: 1 }        // 抖雪时整体放大一点，近景瞬间变密
   },
   vertexShader: [
     'attribute vec3 iPos;',
@@ -59488,6 +59491,7 @@ const flakeMat = new THREE.ShaderMaterial({
     'uniform float uHi;',
     'uniform float uLo;',
     'uniform float uStreak;',
+    'uniform float uSize;',
     'varying vec2 vUv;',
     'varying float vStage;',
     'varying float vBright;',
@@ -59496,7 +59500,7 @@ const flakeMat = new THREE.ShaderMaterial({
     'void main() {',
     '  vec4 mv = modelViewMatrix * vec4( iPos, 1.0 );',
     '  float dist = max( 0.08, -mv.z );',
-    '  float sz = iData.x;',
+    '  float sz = iData.x * uSize;',
     '  float streak = 1.0 + uStreak * iData.w / dist;',   // 近处下落快，顺着竖直方向拖一点
     '  vec2 p = position.xy * vec2( 1.0, iSpin.z );',      // 侧倒一点：雪花大多是斜着飘的
     '  p = vec2( p.x * iSpin.x - p.y * iSpin.y, p.x * iSpin.y + p.y * iSpin.x );',
@@ -59763,7 +59767,7 @@ function audioReady() {
   if (!actx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    actx = new AC();
+    try { actx = new AC(); } catch (e) { return null; }   // 有些环境建不出 AudioContext，别让整个交互跟着挂
     sfxBus = actx.createGain();
     sfxBus.gain.value = 0.55;
     sfxBus.connect(actx.destination);
@@ -59887,6 +59891,60 @@ function sfxFade() {
 /* 拉杆拖动时的机械刻度 */
 function sfxTick() {
   noiseHit(0.03, { from: 3300, to: 2400, q: 9, gain: 0.03, attack: 0.001 });
+}
+
+/* 灯珠没通电时按下去：接触不良的一声轻响 */
+function sfxUnlit() {
+  noiseHit(0.03, { from: 3600, to: 2300, q: 9, gain: 0.028, attack: 0.001 });
+  beep(190, 0.09, { type: 'square', gain: 0.018, to: 120, attack: 0.002 });
+}
+
+/* 通电：低频嗡鸣由低往高爬，末尾一声“叮”——像圣诞树刚插上电源 */
+function sfxPower() {
+  beep(56, 2.65, { type: 'sine', to: 128, gain: 0.115, attack: 1.5 });
+  beep(112, 2.55, { type: 'triangle', to: 258, gain: 0.042, attack: 1.4 });
+  noiseHit(2.5, { type: 'bandpass', from: 220, to: 2300, q: 0.9, gain: 0.05, attack: 1.7 });
+  beep(1568, 1.7, { gain: 0.075, delay: 2.42, attack: 0.004 });
+  beep(2349, 1.1, { gain: 0.036, delay: 2.45, attack: 0.004 });
+  beep(3136, 0.7, { gain: 0.016, delay: 2.48, attack: 0.004 });
+  noiseHit(0.5, { from: 5200, to: 7600, q: 1.2, gain: 0.028, delay: 2.42, attack: 0.03 });
+}
+
+/* 音阶灯珠：一颗一颗的木质钟琴音 */
+function sfxNote(hz, gain) {
+  const g = gain == null ? 0.1 : gain;
+  beep(hz, 0.68, { gain: g, attack: 0.003 });
+  beep(hz * 2.01, 0.34, { gain: g * 0.32, attack: 0.003 });
+  beep(hz * 3.03, 0.2, { gain: g * 0.1, attack: 0.003 });
+}
+
+/* 流星：一声很轻的划过 */
+function sfxMeteor() {
+  noiseHit(0.75, { from: 5400, to: 820, q: 0.7, gain: 0.05, attack: 0.05 });
+  beep(1760, 0.5, { gain: 0.018, to: 880, attack: 0.02 });
+}
+
+/* 流星雨：铺开的一阵风 + 一串高处碎音 */
+function sfxShower() {
+  noiseHit(1.9, { type: 'bandpass', from: 6200, to: 640, q: 0.55, gain: 0.075, attack: 0.35 });
+  [1046.5, 1174.7, 1318.5, 1568.0, 2093.0, 2637.0].forEach((f, i) => {
+    beep(f, 0.7, { gain: 0.022, delay: 0.12 + i * 0.09, attack: 0.01 });
+  });
+}
+
+/* 抖雪：粉雪落下来的一片沙沙 + 一声闷闷的“扑” */
+function sfxShake() {
+  noiseHit(0.58, { type: 'bandpass', from: 2800, to: 700, q: 0.75, gain: 0.13, attack: 0.015 });
+  beep(92, 0.34, { gain: 0.1, to: 52, attack: 0.006 });
+  noiseHit(1.05, { type: 'lowpass', from: 1100, to: 240, q: 0.7, gain: 0.075, delay: 0.1, attack: 0.06 });
+}
+
+/* 雪花玻璃球：玻璃的清脆铃音 */
+function sfxGlobe() {
+  [1046.5, 1568.0, 2093.0, 2637.0].forEach((f, i) => {
+    beep(f, 1.5 - i * 0.22, { gain: 0.055 - i * 0.009, delay: i * 0.045, attack: 0.003 });
+  });
+  noiseHit(0.7, { from: 4600, to: 8200, q: 1.1, gain: 0.024, attack: 0.08 });
 }
 
 /* 第一次动手就把 AudioContext 建起来（浏览器要求有用户手势） */
@@ -60179,18 +60237,16 @@ function rustleLeaves(worldPt) {
 function applyHit(hit) {
   if (!hit) return;
   if (hit.type === 'star') {
-    toggleText();
+    tapStar();
   } else if (hit.type === 'leaf') {
     rustleLeaves(hit.p);
   } else if (hit.type === 'gift') {
     hit.g.userData.shakeT = nowSec();
     sfxGift();
   } else if (hit.type === 'bulb') {
-    repaintBulb(hit.i);
-    sfxBulb();
+    tapBulb(hit.i);
   } else if (hit.type === 'orn') {
-    pokeOrnament(hit.i);
-    sfxOrn(ornData[hit.i].size);
+    tapOrn(hit.i);
   }
 }
 
@@ -60203,7 +60259,7 @@ canvas.addEventListener('pointerup', (e) => {
   downOn = false;
   if (Math.hypot(e.clientX - downX, e.clientY - downY) > 9) return;
   if (performance.now() - downT > 800) return;
-  applyHit(hitTest(e.clientX, e.clientY));
+  onTap(e.clientX, e.clientY);
 });
 canvas.addEventListener('pointercancel', () => { downOn = false; });
 
@@ -60218,6 +60274,749 @@ canvas.addEventListener('pointermove', (e) => {
   canvas.style.cursor = h && h.type !== 'leaf' ? 'pointer' : 'grab';
 });
 mark('interactions');
+/* ===================== 彩蛋：通电 / 音阶灯珠 / 流星雨 / 抖雪 / 雪花玻璃球 ===================== */
+
+/* --- 一句提示条：只在需要的时候浮出来，不占界面 --- */
+let toastEl = null;
+let toastTO = 0;
+function toast(msg, ms) {
+  if (!toastEl) {
+    toastEl = document.createElement('div');
+    toastEl.style.cssText = [
+      'position:fixed', 'left:50%', 'bottom:112px',
+      'transform:translateX(-50%) translateY(8px)',
+      'padding:7px 15px', 'border-radius:999px', 'z-index:12', 'pointer-events:none',
+      'background:rgba(10,14,22,.52)', 'border:1px solid rgba(246,214,138,.2)',
+      'color:rgba(255,232,196,.9)', 'font-size:12.5px', 'letter-spacing:.09em',
+      'white-space:nowrap', 'font-family:inherit',
+      'backdrop-filter:blur(6px)', '-webkit-backdrop-filter:blur(6px)',
+      'opacity:0', 'transition:opacity .45s ease, transform .45s ease'
+    ].join(';');
+    document.body.appendChild(toastEl);
+  }
+  toastEl.textContent = msg;
+  toastEl.style.opacity = '1';
+  toastEl.style.transform = 'translateX(-50%) translateY(0)';
+  clearTimeout(toastTO);
+  toastTO = setTimeout(() => {
+    toastEl.style.opacity = '0';
+    toastEl.style.transform = 'translateX(-50%) translateY(-5px)';
+  }, ms || 3200);
+}
+
+/* ---------- ① 通电点亮：双击树顶星，灯串自下而上依次亮 ---------- */
+let powered = false;            // 是否已通电
+let powerStart = -1;            // 本次通电扫描开始的时刻
+let powerLevel = 0;             // 0→1：整棵树的暖光跟着亮起来
+const POWER_SWEEP = 2.45;       // 从最底下一圈亮到树梢要多久
+const bulbPower = new Float32Array(BULBS);                 // 每颗灯珠的亮度权重
+const bulbOnT = new Float32Array(BULBS);                    // 每颗灯珠被点亮的时间点
+const bulbKick = new Float32Array(BULBS).fill(-99);         // 接触不良的小闪
+{
+  // 按灯珠的真实高度排队：光是一圈圈往上爬的，不是整棵树一起亮
+  const y0 = BASE + 0.22;
+  const span = Math.max(0.001, H - 0.5);
+  for (let i = 0; i < BULBS; i++) {
+    const f = Math.min(1, Math.max(0, (bulbPos[i * 3 + 1] - y0) / span));
+    bulbOnT[i] = f * POWER_SWEEP + Math.random() * 0.05;
+  }
+}
+
+function powerOn(replay) {
+  powerStart = clock.elapsedTime;
+  powered = true;
+  powerLevel = 0;
+  for (let i = 0; i < BULBS; i++) { bulbPower[i] = 0; bulbKick[i] = -99; }
+  starPulse = 1;
+  sfxPower();
+  toast(replay ? '重新通电 · 灯串再亮一遍' : '通电 · 灯串从下往上亮起来', 3000);
+}
+
+/* 单击星聚字，双击星通电：两次点击靠时间差分开 */
+let starTapTO = 0;
+function tapStar() {
+  if (starTapTO) {
+    clearTimeout(starTapTO);
+    starTapTO = 0;
+    powerOn(powered);
+    return;
+  }
+  starPulse = 1;
+  starTapTO = setTimeout(() => {
+    starTapTO = 0;
+    toggleText();
+  }, 250);
+}
+
+/* ---------- ② 会弹的灯珠：连点同一条灯带上的 5 颗 → 变音阶，点哪颗响哪颗 ---------- */
+const NOTE_HZ = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25, 587.33, 659.25];
+const NOTE_HEX = [0xff6b4a, 0xff9a3c, 0xffc75f, 0xffe89a, 0xd6f0a4, 0x9fe6b0, 0x74dcd6, 0x74c6f0, 0x94a1f5, 0xb58ef0];
+let scaleMode = false;
+let scaleIdleT = 0;            // 音阶模式下最后一次弹琴的时刻（闲置就退出）
+let scaleSaved = null;         // 进音阶前的灯色，退出时原样还回去
+const bulbHist = [];           // 最近的灯珠点击（判“同一条灯带上的 5 颗”）
+
+// 音高按灯珠在树上的高度分 10 档：底下是 do，往上爬到高音 mi
+function noteBandOf(i) {
+  const f = Math.min(1, Math.max(0, (bulbPos[i * 3 + 1] - (BASE + 0.22)) / Math.max(0.001, H - 0.5)));
+  return Math.min(NOTE_HZ.length - 1, Math.floor(f * NOTE_HZ.length));
+}
+function enterScale(ids) {
+  scaleMode = true;
+  scaleIdleT = nowSec();
+  bulbHist.length = 0;
+  scaleSaved = bulbBase.map((c) => c.clone());
+  for (let i = 0; i < BULBS; i++) bulbBase[i].set(NOTE_HEX[noteBandOf(i)]);
+  // 这 5 颗自己先 do–re–mi–fa–sol 唱一遍，才听得懂它变成了琴键
+  ids.forEach((id, k) => {
+    setTimeout(() => {
+      const n = nowSec();
+      bulbPop[id] = n;
+      bulbKick[id] = n;
+      sfxNote(NOTE_HZ[noteBandOf(id)], 0.09);
+    }, 110 + k * 115);
+  });
+  toast('音阶模式 · 点灯珠弹琴（20 秒不弹就恢复）', 3600);
+}
+function exitScale() {
+  if (!scaleMode) return;
+  scaleMode = false;
+  if (scaleSaved) for (let i = 0; i < BULBS; i++) bulbBase[i].copy(scaleSaved[i]);
+  scaleSaved = null;
+}
+function tapBulb(i) {
+  const now = nowSec();
+  if (!powered) {
+    // 还没通电：只有接触不良的一声轻响，提示“该去点树顶的星了”
+    bulbKick[i] = now;
+    sfxUnlit();
+    return;
+  }
+  if (scaleMode) {
+    scaleIdleT = now;
+    bulbPop[i] = now;
+    bulbKick[i] = now;
+    sfxNote(NOTE_HZ[noteBandOf(i)], 0.11);
+    return;
+  }
+  bulbHist.push({ i, t: now });
+  while (bulbHist.length && now - bulbHist[0].t > 5.5) bulbHist.shift();
+  if (bulbHist.length > 8) bulbHist.shift();
+  if (bulbHist.length >= 5) {
+    const last5 = bulbHist.slice(-5);
+    const ids = last5.map((h) => h.i).sort((a, b) => a - b);
+    // 索引进得去 14 颗，说明这 5 下都落在同一小段灯带上
+    if (now - last5[0].t < 5.5 && ids[4] - ids[0] <= 14) { enterScale(ids); return; }
+  }
+  repaintBulb(i);
+  sfxBulb();
+}
+
+/* ---------- ③ 流星雨：双击夜空一颗，连点三次一场 ---------- */
+function streakTexture() {
+  const W = 256, HH = 48;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = HH;
+  const ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'lighter';
+  // 一串由小到大、由暗到亮的软点叠成一条尾巴，头在右端
+  for (let i = 0; i < 96; i++) {
+    const f = i / 95;
+    const x = f * (W - 3);
+    const r = 0.7 + Math.pow(f, 2.6) * 5.0;
+    const a = Math.pow(f, 3.6) * 0.8;
+    const g = ctx.createRadialGradient(x, HH / 2, 0, x, HH / 2, r);
+    g.addColorStop(0, 'rgba(255,250,238,' + a.toFixed(3) + ')');
+    g.addColorStop(0.45, 'rgba(198,224,255,' + (a * 0.32).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(140,190,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, HH / 2, r, 0, 6.2832);
+    ctx.fill();
+  }
+  // 流星头：一个小而结实的亮核
+  const hg = ctx.createRadialGradient(W - 6, HH / 2, 0, W - 6, HH / 2, 5.4);
+  hg.addColorStop(0, 'rgba(255,255,250,1)');
+  hg.addColorStop(0.35, 'rgba(232,244,255,0.72)');
+  hg.addColorStop(1, 'rgba(180,215,255,0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.arc(W - 6, HH / 2, 5.4, 0, 6.2832);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const METEOR_TEX = streakTexture();
+const METEOR_N = 18;
+const meteors = [];
+for (let i = 0; i < METEOR_N; i++) {
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: METEOR_TEX, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+  }));
+  spr.visible = false;
+  spr.frustumCulled = false;
+  scene.add(spr);
+  meteors.push({ spr, p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, max: 1, len: 10, wid: 1.5 });
+}
+let meteorCur = 0;
+const meteorCamF = new THREE.Vector3();
+const meteorCamR = new THREE.Vector3();
+const meteorCamU = new THREE.Vector3();
+const meteorHead = new THREE.Vector3();
+const meteorTail = new THREE.Vector3();
+
+function camAzimuth() {
+  camera.getWorldDirection(meteorCamF);
+  return Math.atan2(meteorCamF.z, meteorCamF.x);
+}
+// 在镜头此刻正好看得见的那片天幕里划一颗流星：位置按视锥给，才是“抬头就看见”
+function fireMeteor(speed, len, sideBias) {
+  const m = meteors[(meteorCur++) % METEOR_N];
+  camera.getWorldDirection(meteorCamF);
+  meteorCamR.crossVectors(meteorCamF, camera.up).normalize();
+  meteorCamU.crossVectors(meteorCamR, meteorCamF).normalize();
+
+  const dist = 42 + Math.random() * 20;
+  const hh = Math.tan(camera.fov * Math.PI / 360) * dist;
+  const hw = hh * camera.aspect;
+  const u = (Math.random() * 2 - 1) * hw * 0.86;
+  const v = (0.1 + Math.random() * 0.85) * hh * 0.78;
+  m.p.copy(camera.position)
+    .addScaledVector(meteorCamF, dist)
+    .addScaledVector(meteorCamR, u)
+    .addScaledVector(meteorCamU, v);
+
+  const side = sideBias == null ? (Math.random() < 0.5 ? -1 : 1) : sideBias;
+  m.v.copy(meteorCamR).multiplyScalar(side * (0.7 + Math.random() * 0.6))
+    .addScaledVector(meteorCamU, -(0.5 + Math.random() * 0.5))
+    .normalize()
+    .multiplyScalar(speed);
+
+  m.max = m.life = 0.9 + Math.random() * 0.7;
+  m.len = len * (0.8 + Math.random() * 0.5);
+  m.wid = 0.85 + Math.random() * 0.55;
+  m.spr.position.copy(m.p);
+  m.spr.scale.set(m.len, m.wid, 1);
+  m.spr.material.opacity = 0;
+  m.spr.visible = true;
+}
+function shootMeteor() {
+  fireMeteor(26, 12);
+  sfxMeteor();
+}
+let coldHold = 0;      // 树顶星“变冷蓝”还剩多久
+let starCold = 0;      // 0 暖金 → 1 冷蓝
+const STAR_WARM = new THREE.Color(0xffad2c);
+const STAR_COLD = new THREE.Color(0x3d9bff);
+const TOP_WARM = new THREE.Color(0xffd88a);
+const TOP_COLD = new THREE.Color(0x86c6ff);
+const coldGlowA = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glowTexture('rgba(92,168,255,ALPHA)'), transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+}));
+coldGlowA.position.copy(star.position);
+coldGlowA.scale.setScalar(3.9);
+tree.add(coldGlowA);
+const coldGlowB = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glowTexture('rgba(214,236,255,ALPHA)'), transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+}));
+coldGlowB.position.copy(star.position);
+coldGlowB.scale.setScalar(1.6);
+tree.add(coldGlowB);
+
+function startShower() {
+  for (let i = 0; i < 16; i++) {
+    setTimeout(() => {
+      fireMeteor(19 + Math.random() * 16, 8 + Math.random() * 6, 1);
+    }, i * (80 + Math.random() * 130));
+  }
+  coldHold = 6.0;
+  sfxShower();
+  toast('流星雨 · 快许个愿', 3400);
+}
+function updateMeteors(dt) {
+  for (let i = 0; i < METEOR_N; i++) {
+    const m = meteors[i];
+    if (!m.spr.visible) continue;
+    m.life -= dt;
+    if (m.life <= 0) { m.spr.visible = false; m.spr.material.opacity = 0; continue; }
+    m.p.addScaledVector(m.v, dt);
+    m.spr.position.copy(m.p);
+    const k = m.life / m.max;                       // 1 → 0
+    m.spr.material.opacity = Math.min(1, (1 - k) * 5 + 0.25) * Math.min(1, k * 3) * 0.8;
+    // 光条的长轴在屏幕里对准速度方向（贴图右端是流星头）
+    meteorHead.copy(m.p).project(camera);
+    meteorTail.copy(m.p).addScaledVector(m.v, -0.1).project(camera);
+    m.spr.material.rotation = Math.atan2(meteorHead.y - meteorTail.y, meteorHead.x - meteorTail.x);
+  }
+}
+
+/* 夜空连点：双击一颗，三下一场 */
+let skyTaps = [];
+function skyTap() {
+  const now = nowSec();
+  skyTaps.push(now);
+  skyTaps = skyTaps.filter((t0) => now - t0 < 1.15);
+  if (skyTaps.length >= 3) {
+    skyTaps = [];
+    startShower();
+  } else if (skyTaps.length === 2 && skyTaps[1] - skyTaps[0] < 0.36) {
+    shootMeteor();
+  }
+}
+
+/* ---------- ④ 抖雪：摇一摇 / 快速左右甩 → 雪落一层，枝头多留积雪 ---------- */
+let snowPile = 0;          // 枝头多出来的积雪（0→1，会自己缓慢长满）
+let pileTarget = 0;
+let flakeBoost = 0;        // 近景雪花瞬间变密的权重
+let shakeCool = -99;
+let shakeToastT = -99;
+
+const extraCapData = [];
+let extraCapsMesh = null;
+const pileDummy = new THREE.Object3D();
+{
+  // 雪是压在树冠“外表面”上的，不能挂在枝芯里（那样全被针叶埋住看不见）；
+  // 而且真的积雪是一小片一小片的，不是均匀撒一层白点，所以按“雪团”成簇地长。
+  const patches = isSmall ? 24 : 40;
+  const list = [];
+  for (let p = 0; p < patches; p++) {
+    const t0 = Math.pow(Math.random(), 0.8);
+    const a0 = Math.random() * Math.PI * 2;
+    const n = 3 + Math.floor(Math.random() * 4);
+    for (let j = 0; j < n; j++) {
+      const t = Math.min(0.96, Math.max(0.04, t0 + (Math.random() - 0.5) * 0.045));
+      const a = a0 + (Math.random() - 0.5) * 0.42;
+      const r = radiusAt(t) * (0.99 + Math.random() * 0.09);
+      const sz = 0.055 + Math.random() * 0.065;
+      list.push({
+        x: Math.cos(a) * r,
+        y: BASE + t * H * 0.98 + sz * 0.2,
+        z: Math.sin(a) * r,
+        sz
+      });
+    }
+  }
+  const count = Math.max(1, list.length);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xdde8f5, roughness: 0.76, metalness: 0, flatShading: true,
+    envMap: ENV, envMapIntensity: 0.3
+  });
+  extraCapsMesh = new THREE.InstancedMesh(snowLump(0.3), mat, count);
+  extraCapsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for (let i = 0; i < count; i++) {
+    const p = list[i];
+    const sz = p.sz;
+    const o = {
+      x: p.x, y: p.y, z: p.z,
+      rx: Math.random() * 0.5 - 0.25,
+      ry: Math.random() * 6.283,
+      rz: Math.random() * 0.5 - 0.25,
+      sx: sz * (1.1 + Math.random() * 0.95),
+      sy: sz * (0.34 + Math.random() * 0.26),
+      sz: sz * (1.1 + Math.random() * 0.95)
+    };
+    extraCapData.push(o);
+    pileDummy.position.set(o.x, o.y, o.z);
+    pileDummy.rotation.set(o.rx, o.ry, o.rz);
+    pileDummy.scale.setScalar(0.0001);
+    pileDummy.updateMatrix();
+    extraCapsMesh.setMatrixAt(i, pileDummy.matrix);
+  }
+  extraCapsMesh.instanceMatrix.needsUpdate = true;
+  extraCapsMesh.visible = false;
+  tree.add(extraCapsMesh);
+}
+
+let pileSnow = null;
+{
+  const N = isSmall ? 170 : 320;
+  const p = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const t = Math.pow(Math.random(), 0.8);
+    const r = radiusAt(t) * (0.93 + Math.random() * 0.14);
+    const a = Math.random() * Math.PI * 2;
+    p[i * 3] = Math.cos(a) * r;
+    p[i * 3 + 1] = BASE + t * H * 0.96 + (Math.random() - 0.15) * 0.09;
+    p[i * 3 + 2] = Math.sin(a) * r;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  pileSnow = new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.072, map: DOT, color: 0xe7f2ff, transparent: true, opacity: 0,
+    depthWrite: false, sizeAttenuation: true, toneMapped: false
+  }));
+  pileSnow.frustumCulled = false;
+  tree.add(pileSnow);
+}
+
+// 抖下来的一团粉雪：从枝上落下、往外飘、落地前就淡掉
+const PUFF_N = isSmall ? 130 : 220;
+const puffPos = new Float32Array(PUFF_N * 3);
+const puffVel = new Float32Array(PUFF_N * 3);
+const puffLife = new Float32Array(PUFF_N);
+const puffGeo = new THREE.BufferGeometry();
+puffGeo.setAttribute('position', new THREE.BufferAttribute(puffPos, 3));
+const puffPts = new THREE.Points(puffGeo, new THREE.PointsMaterial({
+  size: 0.075, map: DOT, color: 0xecf4ff, transparent: true, opacity: 0, depthWrite: false,
+  blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false
+}));
+puffPts.frustumCulled = false;
+puffPts.visible = false;
+tree.add(puffPts);
+let puffT = -1;
+
+function puffBurst() {
+  for (let i = 0; i < PUFF_N; i++) {
+    const t = 0.1 + Math.pow(Math.random(), 0.9) * 0.85;
+    const r = radiusAt(t) * (0.55 + Math.random() * 0.5);
+    const a = Math.random() * Math.PI * 2;
+    puffPos[i * 3] = Math.cos(a) * r;
+    puffPos[i * 3 + 1] = BASE + t * H;
+    puffPos[i * 3 + 2] = Math.sin(a) * r;
+    const out = 0.5 + Math.random() * 1.1;
+    puffVel[i * 3] = Math.cos(a) * out;
+    puffVel[i * 3 + 1] = -(0.35 + Math.random() * 0.9);
+    puffVel[i * 3 + 2] = Math.sin(a) * out;
+    puffLife[i] = 0.9 + Math.random() * 1.0;
+  }
+  puffT = 0;
+  puffPts.visible = true;
+  puffGeo.getAttribute('position').needsUpdate = true;
+}
+function updatePuff(dt) {
+  if (puffT < 0) return;
+  puffT += dt;
+  for (let i = 0; i < PUFF_N; i++) {
+    if (puffLife[i] <= 0) continue;
+    puffLife[i] -= dt;
+    puffVel[i * 3 + 1] -= 1.6 * dt;
+    puffPos[i * 3] += puffVel[i * 3] * dt;
+    puffPos[i * 3 + 1] += puffVel[i * 3 + 1] * dt;
+    puffPos[i * 3 + 2] += puffVel[i * 3 + 2] * dt;
+  }
+  puffGeo.getAttribute('position').needsUpdate = true;
+  puffPts.material.opacity = Math.max(0, 0.9 * (1 - puffT / 1.9));
+  if (puffT > 1.9) {
+    puffT = -1;
+    puffPts.visible = false;
+    puffPts.material.opacity = 0;
+  }
+}
+
+function updatePile() {
+  if (!extraCapsMesh) return;
+  const k = snowPile;
+  extraCapsMesh.visible = k > 0.012;
+  if (pileSnow) pileSnow.material.opacity = 0.58 * k;
+  if (!extraCapsMesh.visible) return;
+  for (let i = 0; i < extraCapData.length; i++) {
+    const o = extraCapData[i];
+    pileDummy.position.set(o.x, o.y + (1 - k) * 0.1, o.z);
+    pileDummy.rotation.set(o.rx, o.ry, o.rz);
+    pileDummy.scale.set(o.sx * k, o.sy * k, o.sz * k);
+    pileDummy.updateMatrix();
+    extraCapsMesh.setMatrixAt(i, pileDummy.matrix);
+  }
+  extraCapsMesh.instanceMatrix.needsUpdate = true;
+}
+
+function doShake() {
+  const now = nowSec();
+  if (now - shakeCool < 1.5) return;
+  shakeCool = now;
+  pileTarget = Math.min(1, pileTarget + 0.34);   // 每抖一次枝头更厚一层
+  snowPile = Math.min(snowPile + 0.06, pileTarget);
+  flakeBoost = 1;
+  // 近景雪花当场重新播一遍，画面里立刻变密
+  for (let i = 0; i < FLAKE_N; i++) spawnFlake(i);
+  flakePosAttr.needsUpdate = true;
+  puffBurst();
+  // 树冠被抖了一下：挑几处让针叶跟着颤
+  for (let k = 0; k < 4; k++) {
+    const tt = 0.14 + Math.random() * 0.8;
+    const a = Math.random() * Math.PI * 2;
+    const rr = radiusAt(tt) * (0.65 + Math.random() * 0.35);
+    rustleLeaves(new THREE.Vector3(Math.cos(a) * rr, BASE + tt * H, Math.sin(a) * rr));
+  }
+  sfxShake();
+  if (now - shakeToastT > 9) {
+    shakeToastT = now;
+    toast('抖落一层雪 · 枝头又厚了', 2600);
+  }
+}
+
+// 手机摇一摇
+let lastAcc = null;
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity || e.acceleration;
+  if (!a || a.x == null) return;
+  const mag = Math.hypot(a.x || 0, a.y || 0, a.z || 0);
+  if (lastAcc != null && Math.abs(mag - lastAcc) > 15) doShake();
+  lastAcc = mag;
+}
+if (window.DeviceMotionEvent) {
+  const askMotion = () => {
+    if (typeof window.DeviceMotionEvent.requestPermission === 'function') {
+      window.DeviceMotionEvent.requestPermission().then((r) => {
+        if (r === 'granted') window.addEventListener('devicemotion', onMotion);
+      }).catch(() => {});
+    } else {
+      window.addEventListener('devicemotion', onMotion);
+    }
+  };
+  window.addEventListener('pointerdown', askMotion, { once: true });
+}
+// 桌面 / 手机通用：快速左右甩一下（拖动旋转时甩得够快也算）
+const dragTrail = [];
+canvas.addEventListener('pointermove', (e) => {
+  const now = performance.now();
+  dragTrail.push({ x: e.clientX, t: now });
+  while (dragTrail.length > 2 && now - dragTrail[0].t > 320) dragTrail.shift();
+  if (dragTrail.length < 3) return;
+  let mn = 1e9, mx = -1e9;
+  for (const d of dragTrail) { if (d.x < mn) mn = d.x; if (d.x > mx) mx = d.x; }
+  if (mx - mn > Math.min(780, window.innerWidth * 1.15)) {
+    dragTrail.length = 0;
+    doShake();
+  }
+});
+
+/* ---------- ⑤ 雪花玻璃球：双击彩球，它变成一颗里面在下雪的玻璃球 ---------- */
+scene.add(camera);          // 玻璃球挂在镜头下，才一直看得清里面
+const GLOBE_R = 0.62;
+const GLOBE_Z = -3.35;
+let globeFit = 1;
+const globeRoot = new THREE.Group();
+globeRoot.visible = false;
+camera.add(globeRoot);
+// 按当前视锥算玻璃球该多大、放哪：手机竖屏横向窄，固定尺寸会顶满整屏
+function placeGlobe() {
+  const halfH = Math.tan(camera.fov * Math.PI / 360) * (-GLOBE_Z);
+  const halfW = halfH * camera.aspect;
+  const r = Math.min(halfH * 0.32, halfW * 0.55);
+  globeFit = r / GLOBE_R;
+  globeRoot.position.set(
+    -(halfW - r - halfW * 0.10),
+    -(halfH - r - halfH * 0.20),
+    GLOBE_Z
+  );
+}
+placeGlobe();
+
+// 玻璃壳：只用一层菲涅尔边缘光，中间透明，才像玻璃而不是肥皂泡
+const glassShell = new THREE.Mesh(
+  new THREE.SphereGeometry(GLOBE_R, 40, 28),
+  new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xcfe6ff) },
+      uPow: { value: 3.15 }
+    },
+    vertexShader: [
+      'varying vec3 vN;',
+      'varying vec3 vP;',
+      'void main() {',
+      '  vN = normalize( normalMatrix * normal );',
+      '  vec4 mv = modelViewMatrix * vec4( position, 1.0 );',
+      '  vP = mv.xyz;',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform vec3 uColor;',
+      'uniform float uPow;',
+      'varying vec3 vN;',
+      'varying vec3 vP;',
+      'void main() {',
+      '  float f = pow( 1.0 - abs( dot( normalize( vN ), normalize( vP ) ) ), uPow );',
+      '  gl_FragColor = vec4( uColor * ( 0.14 + f * 1.12 ), f * 0.62 );',
+      '}'
+    ].join('\n'),
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false
+  })
+);
+glassShell.renderOrder = 9;
+globeRoot.add(glassShell);
+
+// 一层极淡的玻璃体色，顺带吃一点环境反射
+const glassTint = new THREE.Mesh(
+  new THREE.SphereGeometry(GLOBE_R * 0.995, 32, 22),
+  new THREE.MeshStandardMaterial({
+    color: 0xa9c9e9, metalness: 0.1, roughness: 0.03,
+    transparent: true, opacity: 0.075, depthWrite: false,
+    envMap: ENV, envMapIntensity: 2.6
+  })
+);
+glassTint.renderOrder = 8;
+globeRoot.add(glassTint);
+
+// 球里的微缩雪景：雪地、小树、树干、树尖一点雪
+{
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: 0xdfeaf7, roughness: 0.85, metalness: 0, flatShading: true,
+    envMap: ENV, envMapIntensity: 0.45
+  });
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(GLOBE_R * 0.7, 26, 16), snowMat);
+  mound.scale.set(1, 0.26, 1);
+  mound.position.y = -GLOBE_R * 0.72;
+  globeRoot.add(mound);
+
+  const miniMat = new THREE.MeshStandardMaterial({
+    color: 0x1e5039, roughness: 0.9, metalness: 0,
+    emissive: 0x0b2618, emissiveIntensity: 0.7, flatShading: true
+  });
+  const cones = [[0.17, 0.30, -0.26], [0.125, 0.24, -0.13], [0.08, 0.16, -0.02]];
+  const mini = new THREE.Group();          // 里面那棵小树单独成组，好整体放大，别让球里空一半
+  for (const c of cones) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(c[0], c[1], 9, 1), miniMat);
+    cone.position.set(0.03, c[2], 0.02);
+    mini.add(cone);
+  }
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.029, 0.14, 6),
+    new THREE.MeshStandardMaterial({ color: 0x412710, roughness: 1, metalness: 0 })
+  );
+  trunk.position.set(0.03, -0.36, 0.02);
+  mini.add(trunk);
+  const tipSnow = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), snowMat);
+  tipSnow.position.set(0.03, 0.07, 0.02);
+  mini.add(tipSnow);
+  mini.scale.setScalar(1.34);
+  mini.position.y = 0.14;
+  globeRoot.add(mini);
+
+  // 黄铜底座
+  const globeBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(GLOBE_R * 0.44, GLOBE_R * 0.58, 0.14, 26),
+    new THREE.MeshStandardMaterial({ color: 0xd8ae62, metalness: 1, roughness: 0.28, envMap: ENV, envMapIntensity: 1.4 })
+  );
+  globeBase.position.y = -GLOBE_R * 0.9;
+  globeRoot.add(globeBase);
+}
+
+// 球里的雪
+const GS_N = isSmall ? 90 : 140;
+const gsPos = new Float32Array(GS_N * 3);
+const gsVel = new Float32Array(GS_N);
+const gsPh = new Float32Array(GS_N);
+function gsSpawn(i, top) {
+  let x = 0, z = 0, r2 = 1;
+  while (r2 > 0.46 * 0.46) {
+    x = (Math.random() * 2 - 1) * 0.46;
+    z = (Math.random() * 2 - 1) * 0.46;
+    r2 = x * x + z * z;
+  }
+  const yTop = Math.sqrt(Math.max(0, 0.25 - r2));
+  gsPos[i * 3] = x;
+  gsPos[i * 3 + 1] = top ? yTop * (0.35 + Math.random() * 0.6) : (Math.random() * 2 - 1) * yTop;
+  gsPos[i * 3 + 2] = z;
+  gsVel[i] = 0.045 + Math.random() * 0.075;
+  gsPh[i] = Math.random() * 6.283;
+}
+for (let i = 0; i < GS_N; i++) gsSpawn(i, false);
+const gsGeo = new THREE.BufferGeometry();
+gsGeo.setAttribute('position', new THREE.BufferAttribute(gsPos, 3));
+const gsPts = new THREE.Points(gsGeo, new THREE.PointsMaterial({
+  size: 0.023, map: DOT_HARD, color: 0xf4f9ff, transparent: true, opacity: 0.95,
+  depthWrite: false, sizeAttenuation: true, toneMapped: false
+}));
+gsPts.frustumCulled = false;
+globeRoot.add(gsPts);
+
+let globeOrn = -1;
+let globeT = 0;
+let globeScale = 0;
+function openGlobe(i) {
+  if (globeOrn >= 0) closeGlobe();
+  globeOrn = i;
+  ornData[i].hidden = true;
+  placeOrn(i);
+  ornBalls.instanceMatrix.needsUpdate = true;
+  ornCaps.instanceMatrix.needsUpdate = true;
+  globeRoot.visible = true;
+  globeScale = 0.35;
+  globeT = 9.5;
+  for (let k = 0; k < GS_N; k++) gsSpawn(k, false);
+  gsGeo.getAttribute('position').needsUpdate = true;
+  sfxGlobe();
+  toast('雪花玻璃球 · 里面在下雪', 2800);
+}
+function closeGlobe() {
+  if (globeOrn >= 0) {
+    ornData[globeOrn].hidden = false;
+    placeOrn(globeOrn);
+    ornBalls.instanceMatrix.needsUpdate = true;
+    ornCaps.instanceMatrix.needsUpdate = true;
+  }
+  globeOrn = -1;
+  globeRoot.visible = false;
+  globeT = 0;
+}
+function updateGlobe(dt, t) {
+  if (globeOrn < 0) return;
+  globeT -= dt;
+  globeScale += (1 - globeScale) * Math.min(1, dt * 7);
+  if (globeT <= 0) { closeGlobe(); return; }
+  const s = globeScale * globeFit * (1 + 0.012 * Math.sin(t * 1.6));
+  globeRoot.scale.setScalar(s);
+  globeRoot.rotation.y = t * 0.24;
+  globeRoot.rotation.z = Math.sin(t * 0.75) * 0.035;
+  for (let i = 0; i < GS_N; i++) {
+    gsPos[i * 3 + 1] -= gsVel[i] * dt;
+    gsPos[i * 3] += Math.sin(t * 1.5 + gsPh[i]) * 0.05 * dt;
+    gsPos[i * 3 + 2] += Math.cos(t * 1.2 + gsPh[i]) * 0.05 * dt;
+    const rr = Math.hypot(gsPos[i * 3], gsPos[i * 3 + 2]);
+    if (gsPos[i * 3 + 1] < -0.44 || rr > 0.5) gsSpawn(i, true);
+  }
+  gsGeo.getAttribute('position').needsUpdate = true;
+}
+
+// 单击彩球：荡一下；双击同一颗：装进玻璃球
+let ornTapTO = 0;
+let ornTapI = -1;
+function tapOrn(i) {
+  if (ornTapTO && ornTapI === i) {
+    clearTimeout(ornTapTO);
+    ornTapTO = 0;
+    openGlobe(i);
+    return;
+  }
+  if (ornTapTO) { clearTimeout(ornTapTO); ornTapTO = 0; }
+  ornTapI = i;
+  ornTapTO = setTimeout(() => {
+    ornTapTO = 0;
+    pokeOrnament(i);
+    sfxOrn(ornData[i].size);
+  }, 240);
+}
+
+/* 一处点下去，先看打到什么；什么也没打到就是夜空 */
+function onTap(cx, cy) {
+  const hit = hitTest(cx, cy);
+  if (!hit) {
+    if (globeOrn >= 0) closeGlobe();
+    skyTap();
+    return;
+  }
+  applyHit(hit);
+}
+mark('eggs');
+if (location.search.indexOf('dbg=1') >= 0) {
+  window.__dbg = { power: powerOn, meteor: shootMeteor, shower: startShower, shake: doShake, globe: openGlobe, scale: enterScale };
+  window.__dbg.state = () => ({
+    powered, powerLevel: +powerLevel.toFixed(3), starCold: +starCold.toFixed(3),
+    pile: +snowPile.toFixed(3), pileTarget, caps: extraCapsMesh ? extraCapsMesh.visible : null,
+    capsN: extraCapsMesh ? extraCapsMesh.count : 0, flake: +flakeBoost.toFixed(3), uSize: flakeMat.uniforms.uSize.value,
+    globe: globeOrn, scaleMode
+  });
+}
 /* ===================== 动画循环 ===================== */
 const clock = new THREE.Clock();
 const tmpColor = new THREE.Color();
@@ -60237,6 +61036,7 @@ mark('build_done');
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
+  const nowS = nowSec();
   if (leafRustle) leafRustle.uT.value = t;
 
   if (!adapted) {
@@ -60284,20 +61084,36 @@ renderer.setAnimationLoop(() => {
     progress += (progressTarget - progress) * Math.min(1, dt * 7);
   }
 
-  /* 灯串呼吸 */
-  if (twinkleOn) {
+  /* 通电扫描：从最底下一圈开始，一圈圈往上亮 */
+  if (powerStart >= 0) {
+    const pt = t - powerStart;
     for (let i = 0; i < BULBS; i++) {
-      const k = 0.5 + 0.5 * Math.sin(t * 2.1 + bulbPhase[i]);
-      const lvl = 0.4 + 0.6 * k;
-      tmpColor.copy(bulbBase[i]).multiplyScalar(lvl);
-      bulbs.setColorAt(i, tmpColor);
-      haloColors[i * 3] = tmpColor.r * 0.55;
-      haloColors[i * 3 + 1] = tmpColor.g * 0.55;
-      haloColors[i * 3 + 2] = tmpColor.b * 0.55;
+      const l = Math.min(1, Math.max(0, (pt - bulbOnT[i]) / 0.44));
+      bulbPower[i] = l * l * (3 - 2 * l);
+      if (l > 0.02 && l < 0.96 && Math.random() < 0.08) bulbKick[i] = nowS;   // 刚接上电的接触不良
     }
-    if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
-    haloColorAttr.needsUpdate = true;
+    powerLevel = Math.min(1, Math.max(0, (pt - 0.05) / POWER_SWEEP));
+    if (pt > POWER_SWEEP + 0.9) { powerStart = -1; powerLevel = 1; }
   }
+
+  /* 灯串：没通电时只剩玻璃灯的一点微弱本色；通电后按各自相位呼吸 */
+  for (let i = 0; i < BULBS; i++) {
+    const k = twinkleOn ? (0.5 + 0.5 * Math.sin(t * 2.1 + bulbPhase[i])) : 1;
+    const lvl = 0.4 + 0.6 * k;
+    let s = 0.085 + 0.915 * bulbPower[i] * lvl;
+    if (bulbKick[i] > 0) {
+      const ka = nowS - bulbKick[i];
+      if (ka < 0.5) s += 0.55 * Math.exp(-ka * 8.5) * (0.6 + 0.4 * Math.sin(ka * 58));
+      else bulbKick[i] = -99;
+    }
+    tmpColor.copy(bulbBase[i]).multiplyScalar(s);
+    bulbs.setColorAt(i, tmpColor);
+    haloColors[i * 3] = tmpColor.r * 0.55;
+    haloColors[i * 3 + 1] = tmpColor.g * 0.55;
+    haloColors[i * 3 + 2] = tmpColor.b * 0.55;
+  }
+  if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
+  haloColorAttr.needsUpdate = true;
 
   /* 星始终朝向镜头，只做小幅摆动，避免转到侧面变成一根竖条 */
   star.rotation.y = Math.atan2(camera.position.x, camera.position.z) + Math.sin(t * 0.7) * 0.22;
@@ -60307,17 +61123,42 @@ renderer.setAnimationLoop(() => {
   const pulse = 0.5 + 0.5 * Math.sin(t * 1.5);
   if (starPulse > 0) starPulse = Math.max(0, starPulse - dt * 0.9);
   const sp = starPulse * starPulse;
-  star.material.emissiveIntensity = 1.55 + pulse * 0.9 + sp * 2.2;
-  starGlow.material.opacity = 0.6 + pulse * 0.3 + sp * 0.35;
+  /* 流星雨来了树顶星临时变冷蓝，过后自己暖回来 */
+  if (coldHold > 0) coldHold = Math.max(0, coldHold - dt);
+  starCold += ((coldHold > 0 ? 1 : 0) - starCold) * Math.min(1, dt * (coldHold > 0 ? 5 : 1.3));
+  star.material.emissive.copy(STAR_WARM).lerp(STAR_COLD, starCold);
+  star.material.emissiveIntensity = (1.55 + pulse * 0.9 + sp * 2.2) * (0.74 + 0.26 * powerLevel) * (1 - 0.52 * starCold);
+  starGlow.material.opacity = (0.6 + pulse * 0.3 + sp * 0.35) * (0.55 + 0.45 * powerLevel) * (1 - 0.9 * starCold);
   starGlow.scale.setScalar(3.7 + pulse * 0.8 + sp * 2.4);
-  starGlow2.material.opacity = 0.72 + pulse * 0.24 + sp * 0.3;
-  topGlow.intensity = 12 + pulse * 9 + sp * 26;
-  warmCore.intensity = 30 + Math.sin(t * 1.15) * 5;
+  starGlow2.material.opacity = (0.72 + pulse * 0.24 + sp * 0.3) * (1 - 0.85 * starCold);
+  starFlare.material.color.setRGB(1, 1 - 0.12 * starCold, 1 - 0.4 * starCold);
+  starFlare.material.opacity = 0.62 * (0.7 + 0.3 * powerLevel) * (1 - 0.35 * starCold);
+  coldGlowA.material.opacity = 0.8 * starCold;
+  coldGlowB.material.opacity = 0.9 * starCold;
+  coldGlowA.scale.setScalar(3.7 + pulse * 0.8 + sp * 2.4);
+  topGlow.intensity = (12 + pulse * 9 + sp * 26) * (0.28 + 0.72 * powerLevel);
+  topGlow.color.copy(TOP_WARM).lerp(TOP_COLD, starCold);
+  warmCore.intensity = (30 + Math.sin(t * 1.15) * 5) * (0.26 + 0.74 * powerLevel);
+  pool.material.opacity = 0.4 * (0.34 + 0.66 * powerLevel);
+  backGlow.material.opacity = 0.11 * (0.36 + 0.64 * powerLevel);
 
   /* 被点过的彩球在荡、被点过的礼物在摇 */
-  const nowS = nowSec();
   updateOrnaments(nowS);
   updateGifts(nowS);
+
+  /* 彩蛋：流星、抖下来的雪、玻璃球里的雪、音阶闲置退出 */
+  updateMeteors(dt);
+  updatePuff(dt);
+  updateGlobe(dt, t);
+  if (scaleMode && nowS - scaleIdleT > 20) exitScale();
+  if (flakeBoost > 0) {
+    flakeBoost = Math.max(0, flakeBoost - dt * 1.15);
+    flakeMat.uniforms.uSize.value = 1 + 0.42 * flakeBoost;
+  }
+  if (Math.abs(pileTarget - snowPile) > 0.001) {
+    snowPile += (pileTarget - snowPile) * Math.min(1, dt * 4.5);
+    updatePile();
+  }
 
   /* 被点过的灯珠弹一下 */
   let popDirty = false;
@@ -60439,6 +61280,11 @@ renderer.setAnimationLoop(() => {
     const loader = document.getElementById('loader');
     loader.classList.add('done');
     setTimeout(() => loader.remove(), 900);
+    // 开场是“还没插电”的树：点一句提示，别让人以为灯是坏的；
+    // 没点亮就在隔一会儿再轻轻提醒两次，通了电立刻不再打扰
+    [1500, 10000, 21000].forEach(d => setTimeout(() => {
+      if (!powered) toast('双击树顶的星星 · 把灯串点亮', 4600);
+    }, d));
   }
 });
 /* ===================== 自适应 ===================== */
@@ -60454,6 +61300,7 @@ function resize() {
   composer.setSize(w, h);
   bloom.setSize(w, h);
   if (flakeMat) flakeMat.uniforms.uPx.value = h / (2 * Math.tan(camera.fov * Math.PI / 360));
+  placeGlobe();
 }
 resize();
 window.addEventListener('resize', resize);

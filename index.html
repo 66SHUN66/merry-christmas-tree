@@ -58482,10 +58482,9 @@ const ornData = [];
     radial.normalize();
 
     const size = 0.15 + Math.random() * 0.1;
-    // 形体：约三分之一做成水滴 / 长球，别全是正圆
-    const kind = Math.random();
-    const sy = kind < 0.2 ? 1.3 + Math.random() * 0.16 : (kind < 0.34 ? 0.82 : 1);
-    const sxz = sy > 1 ? 0.84 : (sy < 1 ? 1.06 : 1);
+    // 一律正圆：之前按概率把三分之一做成水滴/长球，近看就是“椭球体”，已取消
+    const sy = 1;
+    const sxz = 1;
     const thread = 0.085 + Math.random() * 0.075;   // 露在外面的那段挂线
     const L = thread + size * sy * 0.95;            // 球心到锚点（摆长）
     const tilt = 0.03 + Math.random() * 0.1;        // 静止时略微往外靠，不贴死在针叶里
